@@ -331,7 +331,11 @@ function renderExecutionCard(item) {
   const attemptBody = attempts.length
     ? attempts.map((attempt) => renderAttempt(attempt)).join("")
     : `<p class="muted text-sm">${escapeHtml(t("attempts_empty"))}</p>`;
-  const openFailed = status === "failed" ? " open" : "";
+  const dispatchId = String(item?.dispatch_id || "").trim();
+  const isOpen = dispatchId && expandedByDispatchId.has(dispatchId)
+    ? expandedByDispatchId.get(dispatchId)
+    : status === "failed";
+  const openFailed = isOpen ? " open" : "";
 
   return `
     <article class="execution-card">
@@ -358,7 +362,7 @@ function renderExecutionCard(item) {
         <div class="execution-kv">${escapeHtml(t("meta_finished_at"))}: ${escapeHtml(fmtTime(item?.finished_at))}</div>
       </div>
 
-      <details class="attempts-panel"${openFailed}>
+      <details class="attempts-panel" data-dispatch-id="${escapeHtml(dispatchId)}"${openFailed}>
         <summary>${escapeHtml(t("attempts_title", { count: attempts.length }))}</summary>
         <div class="attempts-list">${attemptBody}</div>
       </details>
@@ -366,8 +370,32 @@ function renderExecutionCard(item) {
   `;
 }
 
+const expandedByDispatchId = new Map();
+
+executionListEl.addEventListener(
+  "toggle",
+  (event) => {
+    const target = event.target;
+    if (!target || typeof target.matches !== "function" || !target.matches("details.attempts-panel")) {
+      return;
+    }
+    const dispatchId = String(target.dataset?.dispatchId || "").trim();
+    if (!dispatchId) {
+      return;
+    }
+    expandedByDispatchId.set(dispatchId, Boolean(target.open));
+  },
+  true
+);
+
 function renderExecutions(items) {
   const list = Array.isArray(items) ? items : [];
+  const activeIds = new Set(list.map((item) => String(item?.dispatch_id || "").trim()).filter(Boolean));
+  for (const id of expandedByDispatchId.keys()) {
+    if (!activeIds.has(id)) {
+      expandedByDispatchId.delete(id);
+    }
+  }
   listCountEl.textContent = String(list.length);
   renderMetrics(list);
 
