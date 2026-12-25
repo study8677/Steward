@@ -139,6 +139,39 @@ const state = {
   capabilities: [],
 };
 
+const draftsByKey = new Map();
+
+function getDraftValue(key, field, fallback) {
+  const draft = draftsByKey.get(key);
+  if (draft && Object.prototype.hasOwnProperty.call(draft, field)) {
+    return draft[field];
+  }
+  return fallback;
+}
+
+function setDraftField(key, field, value) {
+  const next = { ...(draftsByKey.get(key) || {}), [field]: value };
+  draftsByKey.set(key, next);
+}
+
+function clearSavedDraftFields(key, submittedFields) {
+  const current = draftsByKey.get(key);
+  if (!current) {
+    return;
+  }
+  const remaining = {};
+  for (const [field, val] of Object.entries(current)) {
+    if (!Object.prototype.hasOwnProperty.call(submittedFields, field) || val !== submittedFields[field]) {
+      remaining[field] = val;
+    }
+  }
+  if (Object.keys(remaining).length === 0) {
+    draftsByKey.delete(key);
+  } else {
+    draftsByKey.set(key, remaining);
+  }
+}
+
 const pageTitleEl = document.getElementById("integrations-page-title");
 const pageSubtitleEl = document.getElementById("integrations-page-subtitle");
 const lastUpdatedEl = document.getElementById("integration-last-updated");
@@ -322,6 +355,12 @@ function renderCapabilityCard(item) {
 
   if (item.kind === "mcp") {
     const raw = item.raw || {};
+    const displayNameVal = getDraftValue(key, "display_name", raw.display_name || "");
+    const transportVal = getDraftValue(key, "transport", raw.transport || "stdio");
+    const commandVal = getDraftValue(key, "command", raw.command || "");
+    const endpointVal = getDraftValue(key, "endpoint", raw.endpoint || "");
+    const authEnvVal = getDraftValue(key, "auth_env", raw.auth_env || "");
+    const descriptionVal = getDraftValue(key, "description", raw.description || "");
     return `
       <article class="cap-card" data-kind="mcp" data-id="${encodeURIComponent(item.id)}">
         <div class="cap-head">
@@ -345,17 +384,17 @@ function renderCapabilityCard(item) {
         <div class="cap-config hidden">
           <form class="cap-config-form" data-kind="mcp" data-id="${encodeURIComponent(item.id)}">
             <div class="form-grid">
-              <label>${escapeHtml(t("display_name_label"))}<input type="text" name="display_name" value="${escapeHtml(raw.display_name || "")}" /></label>
+              <label>${escapeHtml(t("display_name_label"))}<input type="text" name="display_name" value="${escapeHtml(displayNameVal)}" /></label>
               <label>${escapeHtml(t("transport_label"))}
                 <select name="transport">
-                  <option value="stdio" ${raw.transport === "stdio" ? "selected" : ""}>stdio</option>
-                  <option value="http" ${raw.transport === "http" ? "selected" : ""}>http</option>
+                  <option value="stdio" ${transportVal === "stdio" ? "selected" : ""}>stdio</option>
+                  <option value="http" ${transportVal === "http" ? "selected" : ""}>http</option>
                 </select>
               </label>
-              <label>${escapeHtml(t("command_label"))}<input type="text" name="command" value="${escapeHtml(raw.command || "")}" /></label>
-              <label>${escapeHtml(t("endpoint_label"))}<input type="text" name="endpoint" value="${escapeHtml(raw.endpoint || "")}" /></label>
-              <label>${escapeHtml(t("auth_env_label"))}<input type="text" name="auth_env" value="${escapeHtml(raw.auth_env || "")}" /></label>
-              <label class="full-width">${escapeHtml(t("description_label"))}<input type="text" name="description" value="${escapeHtml(raw.description || "")}" /></label>
+              <label>${escapeHtml(t("command_label"))}<input type="text" name="command" value="${escapeHtml(commandVal)}" /></label>
+              <label>${escapeHtml(t("endpoint_label"))}<input type="text" name="endpoint" value="${escapeHtml(endpointVal)}" /></label>
+              <label>${escapeHtml(t("auth_env_label"))}<input type="text" name="auth_env" value="${escapeHtml(authEnvVal)}" /></label>
+              <label class="full-width">${escapeHtml(t("description_label"))}<input type="text" name="description" value="${escapeHtml(descriptionVal)}" /></label>
             </div>
             <div class="item-actions mt-3">
               <button type="submit" class="btn btn-sm btn-primary">${escapeHtml(t("save_config"))}</button>
@@ -368,6 +407,9 @@ function renderCapabilityCard(item) {
   }
 
   const raw = item.raw || {};
+  const displayNameVal = getDraftValue(key, "display_name", raw.display_name || "");
+  const sourceVal = getDraftValue(key, "source", raw.source || "");
+  const descriptionVal = getDraftValue(key, "description", raw.description || "");
   return `
     <article class="cap-card" data-kind="skill" data-id="${encodeURIComponent(item.id)}">
       <div class="cap-head">
@@ -390,9 +432,9 @@ function renderCapabilityCard(item) {
       <div class="cap-config hidden">
         <form class="cap-config-form" data-kind="skill" data-id="${encodeURIComponent(item.id)}">
           <div class="form-grid">
-            <label>${escapeHtml(t("display_name_label"))}<input type="text" name="display_name" value="${escapeHtml(raw.display_name || "")}" /></label>
-            <label>${escapeHtml(t("source_label"))}<input type="text" name="source" value="${escapeHtml(raw.source || "")}" /></label>
-            <label class="full-width">${escapeHtml(t("description_label"))}<input type="text" name="description" value="${escapeHtml(raw.description || "")}" /></label>
+            <label>${escapeHtml(t("display_name_label"))}<input type="text" name="display_name" value="${escapeHtml(displayNameVal)}" /></label>
+            <label>${escapeHtml(t("source_label"))}<input type="text" name="source" value="${escapeHtml(sourceVal)}" /></label>
+            <label class="full-width">${escapeHtml(t("description_label"))}<input type="text" name="description" value="${escapeHtml(descriptionVal)}" /></label>
           </div>
           <div class="item-actions mt-3">
             <button type="submit" class="btn btn-sm btn-primary">${escapeHtml(t("save_config"))}</button>
@@ -548,6 +590,26 @@ capabilityGridEl.addEventListener("click", async (event) => {
   }
 });
 
+function handleCapabilityFieldEdit(event) {
+  const target = event.target;
+  if (!target || typeof target.name !== "string" || !target.name) {
+    return;
+  }
+  const form = typeof target.closest === "function" ? target.closest(".cap-config-form") : null;
+  if (!form) {
+    return;
+  }
+  const kind = String(form.dataset?.kind || "").trim();
+  const encodedId = String(form.dataset?.id || "").trim();
+  if (!kind || !encodedId) {
+    return;
+  }
+  setDraftField(`${kind}:${decodeURIComponent(encodedId)}`, target.name, String(target.value ?? ""));
+}
+
+capabilityGridEl.addEventListener("input", handleCapabilityFieldEdit);
+capabilityGridEl.addEventListener("change", handleCapabilityFieldEdit);
+
 capabilityGridEl.addEventListener("submit", async (event) => {
   const form = event.target instanceof HTMLFormElement ? event.target : null;
   if (!form || !form.classList.contains("cap-config-form")) {
@@ -564,7 +626,9 @@ capabilityGridEl.addEventListener("submit", async (event) => {
   const endpointKind = kind === "mcp" ? "mcp" : "skills";
 
   const payload = {};
+  const submittedFields = {};
   new FormData(form).forEach((value, key) => {
+    submittedFields[key] = String(value ?? "");
     const trimmed = String(value || "").trim();
     if (trimmed) {
       payload[key] = trimmed;
@@ -588,6 +652,7 @@ capabilityGridEl.addEventListener("submit", async (event) => {
     if (!response.ok) {
       throw new Error("save_failed");
     }
+    clearSavedDraftFields(`${kind}:${id}`, submittedFields);
     if (resultEl instanceof HTMLElement) {
       resultEl.textContent = t("saved");
     }
