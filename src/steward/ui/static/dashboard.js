@@ -247,6 +247,9 @@ eventInputEl.addEventListener("input", function onInput() {
 });
 
 eventInputEl.addEventListener("keydown", (event) => {
+  if (event.isComposing || event.keyCode === 229) {
+    return;
+  }
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     if (eventInputEl.value.trim()) {
