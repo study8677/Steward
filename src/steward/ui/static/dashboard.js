@@ -4,6 +4,7 @@ const i18n = {
     subtitle: "把高频噪音交给系统，把决策时间留给你。",
     language_switch: "语言切换",
     last_updated: "最后刷新：",
+    refresh_failed: "刷新失败",
     btn_integrations: "信息源管理",
     btn_executions: "执行结果",
     btn_refresh: "立即刷新",
@@ -63,6 +64,7 @@ const i18n = {
     subtitle: "Focus on decisions. Leave the noise to the system.",
     language_switch: "Language switch",
     last_updated: "Last updated:",
+    refresh_failed: "Refresh failed",
     btn_integrations: "Integrations",
     btn_executions: "Executions",
     btn_refresh: "Refresh Now",
@@ -192,7 +194,14 @@ let lastPendingPlanIds = new Set();
 let lastConflictIds = new Set();
 let briefSettingsLoaded = false;
 let refreshInFlight = false;
+let lastSnapshotTime = "--";
+let snapshotStale = false;
 let briefRequestId = 0;
+
+function renderSnapshotTime() {
+  const warning = snapshotStale ? ` · ${t("refresh_failed")}` : "";
+  lastUpdatedEl.textContent = `${t("last_updated")} ${lastSnapshotTime}${warning}`;
+}
 
 function applyI18n() {
   document.documentElement.lang = currentLang === "zh" ? "zh-CN" : "en";
@@ -222,7 +231,7 @@ function applyI18n() {
   document.querySelector('#brief-content-level option[value="medium"]').textContent = t("level_medium");
   document.querySelector('#brief-content-level option[value="rich"]').textContent = t("level_rich");
 
-  lastUpdatedEl.textContent = `${t("last_updated")} --`;
+  renderSnapshotTime();
   if (!eventResultEl.textContent.trim()) {
     eventResultEl.textContent = t("waiting_input");
   }
@@ -643,14 +652,18 @@ async function refreshAll() {
   refreshBtn.disabled = true;
   try {
     await refreshBriefSettings();
-    const snapshot = await fetchApi("/api/v1/dashboard/snapshot").catch(() => ({}));
-    renderKpis(snapshot?.overview || {});
-    renderConnectorHealth(snapshot?.connector_health || []);
-    renderPending(snapshot?.pending_confirmations || []);
-    renderConflicts(snapshot?.open_conflicts || []);
-    renderRuntimeLogs(snapshot?.recent_logs || []);
-    maybeNotifySnapshot(snapshot);
-    lastUpdatedEl.textContent = `${t("last_updated")} ${fmtNow()}`;
+    const snapshot = await fetchApi("/api/v1/dashboard/snapshot").catch(() => null);
+    snapshotStale = snapshot === null;
+    if (!snapshotStale) {
+      renderKpis(snapshot.overview || {});
+      renderConnectorHealth(snapshot.connector_health || []);
+      renderPending(snapshot.pending_confirmations || []);
+      renderConflicts(snapshot.open_conflicts || []);
+      renderRuntimeLogs(snapshot.recent_logs || []);
+      maybeNotifySnapshot(snapshot);
+      lastSnapshotTime = fmtNow();
+    }
+    renderSnapshotTime();
 
     await refreshLatestBrief();
   } catch (error) {
@@ -674,7 +687,6 @@ briefViewBtn.addEventListener("click", async () => {
   briefViewBtn.disabled = true;
   try {
     await refreshLatestBrief();
-    lastUpdatedEl.textContent = `${t("last_updated")} ${fmtNow()}`;
   } finally {
     briefViewBtn.disabled = false;
   }
