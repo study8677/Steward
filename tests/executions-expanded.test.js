@@ -50,6 +50,7 @@ function setupExecutions(initialItems) {
       getElementById: getEl,
       querySelector: getEl,
       querySelectorAll: () => [],
+      addEventListener() {},
     },
     localStorage: { getItem: () => "en", setItem() {} },
     setInterval() {},
