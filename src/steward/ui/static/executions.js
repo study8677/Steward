@@ -3,6 +3,7 @@ const i18n = {
     title: "执行结果中心",
     subtitle: "查看自动执行链路的真实状态、步骤细节与失败原因。",
     last_updated: "最后刷新：",
+    refresh_failed: "刷新失败（{error}）",
     refresh: "刷新结果",
     back_dashboard: "返回 Dashboard",
     metric_total: "最近分发",
@@ -51,6 +52,7 @@ const i18n = {
     title: "Execution Results",
     subtitle: "Inspect real execution status, step details, and failure reasons.",
     last_updated: "Last updated:",
+    refresh_failed: "Refresh failed ({error})",
     refresh: "Refresh",
     back_dashboard: "Back to Dashboard",
     metric_total: "Recent Dispatches",
@@ -246,7 +248,24 @@ function applyI18n() {
 
   listTitleEl.textContent = t("list_title");
   emptyTextEl.textContent = t("no_records");
-  lastUpdatedEl.textContent = `${t("last_updated")} --`;
+  renderUpdated();
+}
+
+// The list, its count and the metrics always come from the same successful
+// response. A failed refresh keeps them and says so next to their time.
+let lastItems = null;
+let lastUpdatedTime = "--";
+let refreshError = "";
+
+function renderUpdated() {
+  const warning = refreshError ? ` · ${t("refresh_failed", { error: refreshError })}` : "";
+  lastUpdatedEl.textContent = `${t("last_updated")} ${lastUpdatedTime}${warning}`;
+}
+
+function renderUnknownCounts() {
+  for (const el of [listCountEl, metricTotalValueEl, metricRunningValueEl, metricSucceededValueEl, metricFailedValueEl]) {
+    el.textContent = "--";
+  }
 }
 
 async function fetchApi(path) {
@@ -391,14 +410,20 @@ async function refreshAll() {
   refreshBtn.disabled = true;
   try {
     const payload = await fetchApi(`/api/v1/dashboard/executions?limit=50&lang=${encodeURIComponent(currentLang)}`);
-    renderExecutions(payload?.items || []);
-    lastUpdatedEl.textContent = `${t("last_updated")} ${fmtNow()}`;
+    lastItems = Array.isArray(payload?.items) ? payload.items : [];
+    lastUpdatedTime = fmtNow();
+    refreshError = "";
+    renderExecutions(lastItems);
   } catch (error) {
-    emptyTextEl.classList.remove("hidden");
-    emptyTextEl.textContent = `${t("no_records")} (${error instanceof Error ? error.message : "error"})`;
-    executionListEl.innerHTML = "";
-    renderMetrics([]);
+    refreshError = error instanceof Error ? error.message : "error";
+    if (lastItems === null) {
+      // Nothing has loaded yet, so there is no list to keep and no count to show.
+      emptyTextEl.classList.add("hidden");
+      executionListEl.innerHTML = "";
+      renderUnknownCounts();
+    }
   } finally {
+    renderUpdated();
     refreshBtn.disabled = false;
     refreshInFlight = false;
   }
@@ -420,6 +445,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 applyI18n();
+renderUnknownCounts();
 executionListEl.innerHTML = `<p class="muted text-sm">${escapeHtml(t("loading"))}</p>`;
 refreshAll();
 setInterval(() => {
