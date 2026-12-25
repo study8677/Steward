@@ -227,3 +227,58 @@ test("preserves unsaved ordinary text drafts across filters, search, and languag
     description: "Draft Skill Desc [saved]",
   });
 });
+
+test("preserves edits made while a save request is pending instead of overwriting with the saved snapshot", async () => {
+  const { getEl, context } = setupIntegrations();
+  await new Promise(setImmediate);
+
+  const grid = getEl("capability-grid");
+  const editField = (kind, id, name, value) => {
+    const form = { dataset: { kind, id: encodeURIComponent(id) } };
+    grid.dispatch("input", {
+      target: { name, value, closest: (sel) => (sel === ".cap-config-form" ? form : null) },
+    });
+  };
+
+  let releaseSave;
+  const origFetch = context.fetch;
+  context.fetch = async (url, opts = {}) => {
+    if (url.endsWith("/configure") && opts.method === "POST") {
+      await new Promise((resolve) => {
+        releaseSave = resolve;
+      });
+    }
+    return origFetch(url, opts);
+  };
+
+  // Edit A and submit
+  editField("skill", "alpha", "display_name", "Edit A");
+  editField("skill", "alpha", "source", "github:a/repo");
+  editField("skill", "alpha", "description", "Desc A");
+
+  const fakeForm = Object.assign(new context.HTMLFormElement(), {
+    classList: { contains: (c) => c === "cap-config-form" },
+    dataset: { kind: "skill", id: encodeURIComponent("alpha") },
+    parentElement: { querySelector: () => null },
+    _values: {
+      display_name: "Edit A",
+      source: "github:a/repo",
+      description: "Desc A",
+    },
+  });
+  grid.dispatch("submit", { target: fakeForm });
+  await new Promise(setImmediate);
+
+  // While save A is still pending, user edits display_name to B
+  editField("skill", "alpha", "display_name", "Edit B");
+
+  // Resolve save A -> B must be preserved while unchanged fields reflect saved baseline
+  releaseSave();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.deepEqual(extractInputValues(grid.innerHTML, "skill", "alpha"), {
+    display_name: "Edit B",
+    source: "github:a/repo",
+    description: "Desc A [saved]",
+  });
+});

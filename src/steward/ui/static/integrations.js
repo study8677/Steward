@@ -154,6 +154,24 @@ function setDraftField(key, field, value) {
   draftsByKey.set(key, next);
 }
 
+function clearSavedDraftFields(key, submittedFields) {
+  const current = draftsByKey.get(key);
+  if (!current) {
+    return;
+  }
+  const remaining = {};
+  for (const [field, val] of Object.entries(current)) {
+    if (!Object.prototype.hasOwnProperty.call(submittedFields, field) || val !== submittedFields[field]) {
+      remaining[field] = val;
+    }
+  }
+  if (Object.keys(remaining).length === 0) {
+    draftsByKey.delete(key);
+  } else {
+    draftsByKey.set(key, remaining);
+  }
+}
+
 const pageTitleEl = document.getElementById("integrations-page-title");
 const pageSubtitleEl = document.getElementById("integrations-page-subtitle");
 const lastUpdatedEl = document.getElementById("integration-last-updated");
@@ -608,7 +626,9 @@ capabilityGridEl.addEventListener("submit", async (event) => {
   const endpointKind = kind === "mcp" ? "mcp" : "skills";
 
   const payload = {};
+  const submittedFields = {};
   new FormData(form).forEach((value, key) => {
+    submittedFields[key] = String(value ?? "");
     const trimmed = String(value || "").trim();
     if (trimmed) {
       payload[key] = trimmed;
@@ -632,7 +652,7 @@ capabilityGridEl.addEventListener("submit", async (event) => {
     if (!response.ok) {
       throw new Error("save_failed");
     }
-    draftsByKey.delete(`${kind}:${id}`);
+    clearSavedDraftFields(`${kind}:${id}`, submittedFields);
     if (resultEl instanceof HTMLElement) {
       resultEl.textContent = t("saved");
     }
