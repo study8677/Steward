@@ -13,6 +13,7 @@ from typing import Any
 import yaml
 
 from steward.core.config import Settings
+from steward.core.storage import atomic_write, load_object, storage_lock, synchronized
 from steward.services.model_gateway import ModelGateway
 
 
@@ -126,6 +127,16 @@ class IntegrationConfigService:
         self._builtin_mcp_catalog: dict[str, dict[str, str]] = dict(self._default_mcp_catalog)
         self._builtin_skill_catalog: dict[str, dict[str, str]] = dict(self._default_skill_catalog)
         self._load_builtin_capability_catalog()
+        self._skill_dirs = [self._project_root() / "skills"]
+        if home := os.getenv("CODEX_HOME", "").strip():
+            self._skill_dirs.append(Path(home) / "skills")
+        for directory in self._skill_dirs:
+            for manifest in directory.glob("*/SKILL.md"):
+                name = manifest.parent.name
+                if manifest.is_file() and name == self._normalize_provider_name(name):
+                    self._builtin_skill_catalog.setdefault(
+                        name, {"display_name": name, "source": "local"}
+                    )
 
     def _load_builtin_capability_catalog(self) -> None:
         """从 config/skills_catalog.yaml 读取能力目录并合并。"""
@@ -203,16 +214,7 @@ class IntegrationConfigService:
 
     def load_runtime_overrides(self) -> None:
         """加载并应用本地持久化配置。"""
-        if not self._runtime_path.exists():
-            return
-
-        try:
-            raw = json.loads(self._runtime_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError, OSError:
-            return
-        if not isinstance(raw, dict):
-            return
-
+        raw = load_object(self._runtime_path)
         config = raw.get("config", {})
         if isinstance(config, dict):
             updates = self._filter_updates(config)
@@ -259,11 +261,12 @@ class IntegrationConfigService:
 
         enable_capability, mcp_ids, skill_ids = self._extract_capability_targets(normalized_text)
 
-        self._apply_updates_to_settings(updates)
-        upserted_custom = self._upsert_custom_providers(custom_candidates)
-        changed_mcp = self._set_mcp_servers_enabled(mcp_ids, enable_capability)
-        changed_skills = self._set_skills_enabled(skill_ids, enable_capability)
-        self._persist_runtime_config()
+        with storage_lock:
+            self._apply_updates_to_settings(updates)
+            upserted_custom = self._upsert_custom_providers(custom_candidates)
+            changed_mcp = self._set_mcp_servers_enabled(mcp_ids, enable_capability)
+            changed_skills = self._set_skills_enabled(skill_ids, enable_capability)
+            self._persist_runtime_config()
 
         applied_fields = sorted(updates.keys())
         message = self._build_apply_message(
@@ -280,7 +283,7 @@ class IntegrationConfigService:
             "providers": self.provider_status(base_url=base_url),
             "mcp_servers": self.mcp_server_status(),
             "skills": self.skill_status(),
-            "raw_parse_reason": str(parsed.get("reason", "")),
+            "raw_parse_reason": "model" if model_updates or model_custom else "fallback",
         }
 
     # -------------------------------------------------------------------------
@@ -409,6 +412,7 @@ class IntegrationConfigService:
             return None
         return custom.get("source", "custom")
 
+    @synchronized
     def configure_provider(self, *, provider: str, payload: dict[str, Any]) -> dict[str, Any]:
         """按 legacy provider 配置字段。"""
         normalized = self._normalize_provider_name(provider)
@@ -505,6 +509,7 @@ class IntegrationConfigService:
         normalized = self._normalize_provider_name(skill)
         return self._skill_status_item(normalized)
 
+    @synchronized
     def configure_mcp_server(self, *, server: str, payload: dict[str, Any]) -> dict[str, Any]:
         """创建或更新 MCP server 配置。"""
         normalized = self._normalize_provider_name(server)
@@ -598,6 +603,7 @@ class IntegrationConfigService:
             and (not existed_before),
         }
 
+    @synchronized
     def configure_skill(self, *, skill: str, payload: dict[str, Any]) -> dict[str, Any]:
         """创建或更新 skill 配置。"""
         normalized = self._normalize_provider_name(skill)
@@ -635,6 +641,9 @@ class IntegrationConfigService:
             default=existing.get("config_values", {}),
         )
 
+        for key, value in config_values.items():
+            if value == "******" and key in existing.get("config_values", {}):
+                config_values[key] = existing["config_values"][key]
         self._skills[normalized] = {
             "skill": normalized,
             "display_name": display_name[:80],
@@ -657,6 +666,7 @@ class IntegrationConfigService:
             and (not existed_before),
         }
 
+    @synchronized
     def set_mcp_server_enabled(self, server: str, enabled: bool) -> dict[str, Any] | None:
         """启用/停用单个 MCP server。"""
         normalized = self._normalize_provider_name(server)
@@ -682,6 +692,7 @@ class IntegrationConfigService:
         self._persist_runtime_config()
         return self._mcp_status_item(normalized)
 
+    @synchronized
     def set_skill_enabled(self, skill: str, enabled: bool) -> dict[str, Any] | None:
         """启用/停用单个 skill。"""
         normalized = self._normalize_provider_name(skill)
@@ -917,8 +928,6 @@ class IntegrationConfigService:
             skill = self._normalize_provider_name(raw_name)
             if not skill:
                 continue
-            if not self._skill_installed(skill):
-                continue
 
             display_name = str(raw_item.get("display_name") or raw_name or skill).strip()[:80]
             source = str(raw_item.get("source", "")).strip()[:200]
@@ -1013,6 +1022,7 @@ class IntegrationConfigService:
         for field_name, value in updates.items():
             setattr(self._settings, field_name, value)
 
+    @synchronized
     def _persist_runtime_config(self) -> None:
         """将当前配置写入本地持久化文件。"""
         self._runtime_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1033,10 +1043,7 @@ class IntegrationConfigService:
             "mcp_servers": [self._mcp_servers[key] for key in sorted(self._mcp_servers)],
             "skills": [self._skills[key] for key in sorted(self._skills)],
         }
-        self._runtime_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        atomic_write(self._runtime_path, json.dumps(payload, ensure_ascii=False, indent=2))
 
     def _build_apply_message(
         self,
@@ -1221,19 +1228,19 @@ class IntegrationConfigService:
             "enabled": self._parse_bool(runtime.get("enabled"), default=False),
             "installed": self._skill_installed(skill),
             "description": str(runtime.get("description") or built_in.get("description") or ""),
-            "config_values": self._sanitize_config_values(runtime.get("config_values"), default={}),
+            "config_values": {
+                key: "******"
+                if re.search("token|secret|password|key|credential|authorization", key, re.I)
+                else value
+                for key, value in self._sanitize_config_values(
+                    runtime.get("config_values"), default={}
+                ).items()
+            },
         }
 
     def _skill_installed(self, skill: str) -> bool:
         """检查 skill 是否已在本机安装。"""
-        codex_home = os.getenv("CODEX_HOME", "").strip()
-        candidates: list[Path] = []
-        if codex_home:
-            candidates.append(Path(codex_home) / "skills" / skill)
-        candidates.append(Path.home() / ".codex" / "skills" / skill)
-        # Project-local skills are also treated as installable assets.
-        candidates.append(self._project_root() / "skills" / skill)
-        return any(path.exists() and (path / "SKILL.md").exists() for path in candidates)
+        return any((root / skill / "SKILL.md").is_file() for root in self._skill_dirs)
 
     def _normalize_provider_name(self, raw: str) -> str:
         """标准化 provider/server/skill 名称。"""
