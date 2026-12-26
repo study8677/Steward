@@ -382,25 +382,39 @@ function renderExecutions(items) {
 }
 
 let refreshInFlight = false;
+let activeRefreshSeq = 0;
+let inFlightLang = null;
 
 async function refreshAll() {
-  if (refreshInFlight) {
+  if (refreshInFlight && inFlightLang === currentLang) {
     return;
   }
+  const seq = ++activeRefreshSeq;
+  const reqLang = currentLang;
+  inFlightLang = reqLang;
   refreshInFlight = true;
   refreshBtn.disabled = true;
   try {
-    const payload = await fetchApi(`/api/v1/dashboard/executions?limit=50&lang=${encodeURIComponent(currentLang)}`);
+    const payload = await fetchApi(`/api/v1/dashboard/executions?limit=50&lang=${encodeURIComponent(reqLang)}`);
+    if (seq !== activeRefreshSeq || reqLang !== currentLang) {
+      return;
+    }
     renderExecutions(payload?.items || []);
     lastUpdatedEl.textContent = `${t("last_updated")} ${fmtNow()}`;
   } catch (error) {
+    if (seq !== activeRefreshSeq || reqLang !== currentLang) {
+      return;
+    }
     emptyTextEl.classList.remove("hidden");
     emptyTextEl.textContent = `${t("no_records")} (${error instanceof Error ? error.message : "error"})`;
     executionListEl.innerHTML = "";
     renderMetrics([]);
   } finally {
-    refreshBtn.disabled = false;
-    refreshInFlight = false;
+    if (seq === activeRefreshSeq) {
+      refreshBtn.disabled = false;
+      refreshInFlight = false;
+      inFlightLang = null;
+    }
   }
 }
 
