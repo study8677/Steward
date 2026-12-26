@@ -54,12 +54,16 @@ class PlannerService:
         reversibility = (
             Reversibility.IRREVERSIBLE if risk_level == RiskLevel.HIGH else Reversibility.REVERSIBLE
         )
-        raw_steps = await self._build_steps(event, intent)
+        observe_only = event.source == "github" and await self._is_self_generated_github_comment(
+            event
+        )
+        raw_steps = self._build_steps(event, intent, observe_only)
         requires_confirmation = reversibility == Reversibility.IRREVERSIBLE
         wait_condition: str | None = None
         resume_trigger: str | None = None
 
-        if self._model_gateway is not None:
+        # 自己生成的评论只能记录，不能再次委托模型生成回复。
+        if self._model_gateway is not None and not observe_only:
             planned = await self._model_gateway.plan_event_execution(
                 event_summary=event.summary,
                 source=event.source,
@@ -73,13 +77,19 @@ class PlannerService:
                 candidate_steps=raw_steps,
             )
             intent = str(planned.get("intent", intent)).strip()[:128] or intent
-            risk_level = self._coerce_risk(str(planned.get("risk_level", risk_level.value)))
-            priority = self._coerce_priority(str(planned.get("priority", priority.value)))
-            reversibility = self._coerce_reversibility(
-                str(planned.get("reversibility", reversibility.value))
+            proposed = self._coerce_risk(str(planned.get("risk_level", risk_level.value)))
+            risk_level = max(risk_level, proposed, key=list(RiskLevel).index)
+            priority = min(
+                priority,
+                self._coerce_priority(str(planned.get("priority", priority.value))),
+                self._infer_priority(event.summary, risk_level),
             )
-            requires_confirmation = bool(
-                planned.get("requires_confirmation", requires_confirmation)
+            if reversibility != Reversibility.IRREVERSIBLE:
+                reversibility = self._coerce_reversibility(
+                    str(planned.get("reversibility", reversibility.value))
+                )
+            requires_confirmation = requires_confirmation or bool(
+                planned.get("requires_confirmation")
             )
             if risk_level == RiskLevel.HIGH or reversibility == Reversibility.IRREVERSIBLE:
                 requires_confirmation = True
@@ -175,7 +185,8 @@ class PlannerService:
 
     def _infer_risk(self, summary: str) -> RiskLevel:
         """基于关键词推断风险级别。"""
-        high_keywords = ["不可逆", "外部承诺", "付款", "合同", "delete", "payment"]
+        summary = summary.lower()
+        high_keywords = ["不可逆", "外部承诺", "付款", "合同", "删除", "delete", "payment"]
         medium_keywords = ["发送", "发布", "merge", "升级"]
         if any(keyword in summary for keyword in high_keywords):
             return RiskLevel.HIGH
@@ -185,13 +196,15 @@ class PlannerService:
 
     def _infer_priority(self, summary: str, risk_level: RiskLevel) -> PriorityLevel:
         """推断优先级。"""
-        if "P0" in summary or "紧急" in summary:
+        if "p0" in summary.lower() or "紧急" in summary:
             return PriorityLevel.P0
         if risk_level == RiskLevel.HIGH:
             return PriorityLevel.P1
         return PriorityLevel.P2
 
-    async def _build_steps(self, event: ContextEvent, intent: str) -> list[dict[str, object]]:
+    def _build_steps(
+        self, event: ContextEvent, intent: str, observe_only: bool
+    ) -> list[dict[str, object]]:
         """构建执行步骤。
 
         重构后：不再按 source 硬编码每种 connector 的动作，
@@ -199,7 +212,7 @@ class PlannerService:
         仅保留必要的安全检查（如自回复检测）。
         """
         # 安全检查：跳过自己生成的 GitHub 评论，防止回复死循环
-        if event.source == "github" and await self._is_self_generated_github_comment(event):
+        if observe_only:
             return [
                 {
                     "connector": "manual",

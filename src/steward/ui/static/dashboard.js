@@ -139,12 +139,6 @@ function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
-function sanitizeMarkdownForRendering(markdownText) {
-  return String(markdownText ?? "")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
 function isEditableTarget(target) {
   if (!(target instanceof HTMLElement)) {
     return false;
@@ -156,10 +150,6 @@ function isEditableTarget(target) {
     tag === "SELECT" ||
     target.isContentEditable
   );
-}
-
-if (typeof marked === "undefined") {
-  console.warn("marked.js failed to load. Falling back to plain text.");
 }
 
 const refreshBtn = document.getElementById("refresh-btn");
@@ -603,17 +593,26 @@ function renderBriefMarkdown(briefText) {
     return;
   }
 
-  if (typeof marked === "undefined") {
-    briefMarkdownEl.textContent = briefText;
-    return;
+  // Only construct the headings and lists used by Steward. Inline HTML and links stay text.
+  const fragment = document.createDocumentFragment();
+  let list = null;
+  for (const line of briefText.split(/\r?\n/)) {
+    if (!line.trim()) {
+      list = null;
+      continue;
+    }
+    const bullet = /^[-*] +/.test(line);
+    if (bullet && !list) {
+      list = document.createElement("ul");
+      fragment.append(list);
+    }
+    if (!bullet) list = null;
+    const heading = /^(?:#{1,6} |\d+\) )/.test(line);
+    const element = document.createElement(bullet ? "li" : heading ? "h3" : "p");
+    element.textContent = line.replace(/^(?:#{1,6}|[-*]) +/, "");
+    (list || fragment).append(element);
   }
-
-  try {
-    const safeMarkdown = sanitizeMarkdownForRendering(briefText);
-    briefMarkdownEl.innerHTML = marked.parse(safeMarkdown);
-  } catch (_) {
-    briefMarkdownEl.textContent = briefText;
-  }
+  briefMarkdownEl.replaceChildren(fragment);
 }
 
 async function refreshLatestBrief() {

@@ -15,6 +15,14 @@ from steward.domain.enums import SourceType
 from steward.domain.schemas import EventIngestRequest
 
 
+def valid_token(settings: Settings, expected: str, supplied: str | None) -> bool:
+    """只允许开发环境显式豁免未配置密钥的渠道。"""
+    expected = expected.strip()
+    if not expected:
+        return settings.env == "dev" and settings.allow_insecure_dev_webhooks
+    return hmac.compare_digest(expected.encode(), (supplied or "").encode())
+
+
 @dataclass(slots=True)
 class VerificationResult:
     """验签结果。"""
@@ -32,7 +40,7 @@ class SlackWebhookAdapter:
 
     def verify(self, raw_body: bytes, headers: dict[str, str]) -> VerificationResult:
         """校验 Slack HMAC 签名。"""
-        secret = self._settings.slack_signing_secret
+        secret = self._settings.slack_signing_secret.strip()
         if not secret:
             return VerificationResult(ok=False, reason="slack_signing_secret_missing")
 
@@ -50,10 +58,10 @@ class SlackWebhookAdapter:
         if abs(now_ts - ts) > 300:
             return VerificationResult(ok=False, reason="slack_timestamp_expired")
 
-        base_string = f"v0:{timestamp}:{raw_body.decode('utf-8', errors='ignore')}".encode()
+        base_string = f"v0:{timestamp}:".encode() + raw_body
         digest = hmac.new(secret.encode("utf-8"), base_string, hashlib.sha256).hexdigest()
         expected = f"v0={digest}"
-        if not hmac.compare_digest(expected, signature):
+        if not hmac.compare_digest(expected.encode(), signature.encode()):
             return VerificationResult(ok=False, reason="slack_signature_mismatch")
 
         return VerificationResult(ok=True, reason="ok")
@@ -107,7 +115,7 @@ class GitHubWebhookAdapter:
 
         digest = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
         expected = f"sha256={digest}"
-        if not hmac.compare_digest(expected, signature):
+        if not hmac.compare_digest(expected.encode(), signature.encode()):
             return VerificationResult(ok=False, reason="github_signature_mismatch")
 
         return VerificationResult(ok=True, reason="ok", dedup_key=delivery)
@@ -182,16 +190,16 @@ class GmailWebhookAdapter:
 
     def verify(self, headers: dict[str, str]) -> VerificationResult:
         """校验 Gmail 推送身份字段。"""
-        expected_token = self._settings.gmail_pubsub_verification_token
-        if expected_token:
-            auth = headers.get("authorization", "")
-            if auth != f"Bearer {expected_token}":
-                return VerificationResult(ok=False, reason="gmail_auth_invalid")
+        expected_token = self._settings.gmail_pubsub_verification_token.strip()
+        auth = headers.get("authorization", "")
+        expected = f"Bearer {expected_token}" if expected_token else ""
+        if not valid_token(self._settings, expected, auth):
+            return VerificationResult(ok=False, reason="gmail_auth_invalid")
 
-        expected_topic = self._settings.gmail_pubsub_topic
+        expected_topic = self._settings.gmail_pubsub_topic.strip()
         if expected_topic:
             topic = headers.get("x-goog-topic", "")
-            if topic and topic != expected_topic:
+            if topic != expected_topic:
                 return VerificationResult(ok=False, reason="gmail_topic_mismatch")
 
         return VerificationResult(ok=True, reason="ok")
@@ -245,7 +253,7 @@ class GoogleCalendarWebhookAdapter:
         """校验 Calendar channel token。"""
         expected_token = self._settings.google_calendar_channel_token
         channel_token = headers.get("x-goog-channel-token", "")
-        if expected_token and channel_token != expected_token:
+        if not valid_token(self._settings, expected_token, channel_token):
             return VerificationResult(ok=False, reason="calendar_channel_token_invalid")
 
         expected_ids = [
@@ -258,9 +266,9 @@ class GoogleCalendarWebhookAdapter:
             if channel_id not in expected_ids:
                 return VerificationResult(ok=False, reason="calendar_channel_id_invalid")
 
-        dedup_key = (
-            f"{headers.get('x-goog-channel-id', '')}:{headers.get('x-goog-message-number', '')}"
-        )
+        channel_id = headers.get("x-goog-channel-id", "")
+        number = headers.get("x-goog-message-number")
+        dedup_key = f"{channel_id}:{number}" if channel_id and number else None
         return VerificationResult(ok=True, reason="ok", dedup_key=dedup_key)
 
     def normalize(self, headers: dict[str, str], payload: dict[str, Any]) -> EventIngestRequest:

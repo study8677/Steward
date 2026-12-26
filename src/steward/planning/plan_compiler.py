@@ -71,6 +71,11 @@ class PlanCompiler:
                 errors.append(f"step[{index}] is not object")
                 continue
 
+            if not isinstance(raw.get("connector", ""), str) or not isinstance(
+                raw.get("action_type", ""), str
+            ):
+                errors.append(f"step[{index}] invalid connector/action")
+                continue
             connector = str(raw.get("connector", "")).strip().lower()
             action_type = str(raw.get("action_type", "")).strip()
             payload = raw.get("payload", {})
@@ -97,7 +102,7 @@ class PlanCompiler:
         if source == "github":
             self._repair_github_steps(source_ref=source_ref, steps=normalized_steps, errors=errors)
 
-        if not normalized_steps:
+        if errors or not normalized_steps:
             details = errors or ["no_executable_steps"]
             if self._writing_guidance:
                 details.append(f"writing_guidance:{self._writing_guidance.splitlines()[0][:120]}")
@@ -105,7 +110,10 @@ class PlanCompiler:
                 details.append(
                     f"executing_guidance:{self._executing_guidance.splitlines()[0][:120]}"
                 )
-            return None, PlanCompilationError(reason="no_executable_steps", details=details)
+            return None, PlanCompilationError(
+                reason="invalid_steps" if normalized_steps else "no_executable_steps",
+                details=details,
+            )
 
         try:
             plan = ExecutablePlan(
@@ -150,6 +158,6 @@ class PlanCompiler:
             if (
                 not payload.get("owner")
                 or not payload.get("repo")
-                or int(payload.get("issue_number", 0)) <= 0
+                or not re.fullmatch(r"[1-9][0-9]*", str(payload.get("issue_number")))
             ):
                 errors.append("github step still missing owner/repo/issue_number")

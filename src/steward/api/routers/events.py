@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from steward.api.deps import get_services, get_session
+from steward.api.routers.webhooks import ingest_channel
 from steward.domain.enums import SourceType
 from steward.domain.schemas import (
     EventIngestRequest,
@@ -31,12 +32,20 @@ async def ingest_event(
 
 @router.post("/webhook", response_model=EventIngestResponse)
 async def ingest_webhook(
+    request: Request,
     payload: dict[str, object],
     session: AsyncSession = Depends(get_session),
     services: ServiceContainer = Depends(get_services),
 ) -> EventIngestResponse:
     """接收 webhook 事件。"""
-    return await services.event_ingest_service.ingest_webhook_event(session, payload)
+    return await ingest_channel(
+        request,
+        session,
+        services,
+        "github",
+        payload,
+        request.headers.get("x-steward-webhook-token"),
+    )
 
 
 @router.post("/ingest-nl", response_model=EventIngestResponse)

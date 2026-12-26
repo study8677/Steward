@@ -15,12 +15,50 @@ from steward.connectors.provider_adapters import (
     GmailWebhookAdapter,
     GoogleCalendarWebhookAdapter,
     SlackWebhookAdapter,
+    valid_token,
 )
-from steward.domain.schemas import EventIngestResponse
+from steward.domain.schemas import EventIngestRequest, EventIngestResponse
 from steward.services.container import ServiceContainer
 from steward.services.webhook_backpressure import WebhookBackpressureService
 
 router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
+
+
+def _parse_object(raw: bytes) -> dict[str, Any]:
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise HTTPException(400, "invalid_json") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "invalid_payload")
+    return payload
+
+
+def _normalize_channel(channel: str, payload: dict[str, Any]) -> EventIngestRequest:
+    try:
+        return normalize_webhook_payload(channel, payload)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(400, "invalid_payload") from exc
+
+
+async def ingest_channel(
+    request: Request,
+    session: AsyncSession,
+    services: ServiceContainer,
+    channel: str,
+    payload: dict[str, Any],
+    token: str | None,
+) -> EventIngestResponse:
+    """验证并限制共享密钥渠道的事件接入。"""
+    _assert_webhook_secret(services, channel, token)
+    return await _ingest_with_backpressure(
+        request=request,
+        session=session,
+        services=services,
+        provider=f"channel:{channel}",
+        event_request=_normalize_channel("chat" if channel == "mcp" else channel, payload),
+        dedup_key=str(payload.get("event_id") or payload.get("message_id") or "") or None,
+    )
 
 
 def _assert_webhook_secret(
@@ -36,8 +74,8 @@ def _assert_webhook_secret(
         "screen": services.settings.screen_webhook_secret,
         "mcp": services.settings.webhook_shared_secret,
     }.get(channel, "")
-    expected = per_channel_secret or services.settings.webhook_shared_secret
-    if expected and webhook_token != expected:
+    expected = per_channel_secret.strip() or services.settings.webhook_shared_secret
+    if not valid_token(services.settings, expected, webhook_token):
         raise HTTPException(status_code=401, detail=f"invalid_{channel}_webhook_secret")
 
 
@@ -57,21 +95,26 @@ async def _ingest_with_backpressure(
     session: AsyncSession,
     services: ServiceContainer,
     provider: str,
-    event_request,
+    event_request: EventIngestRequest,
     dedup_key: str | None,
 ) -> EventIngestResponse:
     """统一反压控制并执行事件入链。"""
     backpressure = _get_backpressure(request)
     admission = await backpressure.admit(provider, dedup_key)
+    if admission.reason == "in_progress":
+        raise HTTPException(429, "delivery_in_progress")
     if admission.duplicate:
         raise HTTPException(status_code=202, detail="duplicate_event")
     if not admission.accepted:
         raise HTTPException(status_code=429, detail=f"webhook_backpressure:{admission.reason}")
 
+    succeeded = False
     try:
-        return await services.event_ingest_service.ingest_manual_event(session, event_request)
+        result = await services.event_ingest_service.ingest_manual_event(session, event_request)
+        succeeded = True
+        return result
     finally:
-        await backpressure.release(provider)
+        await backpressure.release(provider, dedup_key, succeeded=succeeded)
 
 
 @router.post("/email", response_model=EventIngestResponse)
@@ -83,8 +126,7 @@ async def email_webhook(
     services: ServiceContainer = Depends(get_services),
 ) -> EventIngestResponse:
     """接收邮件 webhook。"""
-    _assert_webhook_secret(services, "email", webhook_token)
-    return await services.event_ingest_service.ingest_channel_webhook(session, "email", payload)
+    return await ingest_channel(request, session, services, "email", payload, webhook_token)
 
 
 @router.post("/chat", response_model=EventIngestResponse)
@@ -96,9 +138,7 @@ async def chat_webhook(
     services: ServiceContainer = Depends(get_services),
 ) -> EventIngestResponse:
     """接收聊天 webhook。"""
-    _ = request
-    _assert_webhook_secret(services, "chat", webhook_token)
-    return await services.event_ingest_service.ingest_channel_webhook(session, "chat", payload)
+    return await ingest_channel(request, session, services, "chat", payload, webhook_token)
 
 
 @router.post("/calendar", response_model=EventIngestResponse)
@@ -110,9 +150,7 @@ async def calendar_webhook(
     services: ServiceContainer = Depends(get_services),
 ) -> EventIngestResponse:
     """接收日历 webhook。"""
-    _ = request
-    _assert_webhook_secret(services, "calendar", webhook_token)
-    return await services.event_ingest_service.ingest_channel_webhook(session, "calendar", payload)
+    return await ingest_channel(request, session, services, "calendar", payload, webhook_token)
 
 
 @router.post("/screen", response_model=EventIngestResponse)
@@ -124,9 +162,7 @@ async def screen_webhook(
     services: ServiceContainer = Depends(get_services),
 ) -> EventIngestResponse:
     """接收屏幕传感器 webhook。"""
-    _ = request
-    _assert_webhook_secret(services, "screen", webhook_token)
-    return await services.event_ingest_service.ingest_channel_webhook(session, "screen", payload)
+    return await ingest_channel(request, session, services, "screen", payload, webhook_token)
 
 
 @router.post("/mcp/{server}", response_model=EventIngestResponse)
@@ -139,8 +175,6 @@ async def mcp_webhook(
     services: ServiceContainer = Depends(get_services),
 ) -> EventIngestResponse:
     """接收 MCP 桥接 webhook。"""
-    _ = request
-    _assert_webhook_secret(services, "mcp", webhook_token)
     decorated_payload = dict(payload)
     entities = decorated_payload.get("entities", [])
     if isinstance(entities, list):
@@ -148,12 +182,10 @@ async def mcp_webhook(
         decorated_payload["entities"] = entities
     decorated_payload["source_ref"] = str(decorated_payload.get("source_ref", f"mcp:{server}"))
     decorated_payload["actor"] = str(decorated_payload.get("actor", f"mcp:{server}"))
-    return await services.event_ingest_service.ingest_channel_webhook(
-        session, "chat", decorated_payload
-    )
+    return await ingest_channel(request, session, services, "mcp", decorated_payload, webhook_token)
 
 
-@router.post("/providers/slack", response_model=EventIngestResponse)
+@router.post("/providers/slack", response_model=EventIngestResponse | dict[str, str])
 async def slack_provider_webhook(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -168,10 +200,7 @@ async def slack_provider_webhook(
     if not verified.ok:
         raise HTTPException(status_code=401, detail=verified.reason)
 
-    try:
-        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=400, detail="invalid_json") from exc
+    payload = _parse_object(raw_body)
 
     if payload.get("type") == "url_verification":
         challenge = str(payload.get("challenge", ""))
@@ -191,7 +220,7 @@ async def slack_provider_webhook(
     )
 
 
-@router.post("/providers/github", response_model=EventIngestResponse)
+@router.post("/providers/github", response_model=EventIngestResponse | dict[str, str])
 async def github_provider_webhook(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -206,18 +235,16 @@ async def github_provider_webhook(
     if not verified.ok:
         raise HTTPException(status_code=401, detail=verified.reason)
 
-    try:
-        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=400, detail="invalid_json") from exc
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail="invalid_payload")
+    payload = _parse_object(raw_body)
 
     event_type = str(headers.get("x-github-event", "")).strip().lower()
     if event_type in {"ping"}:
         return {"status": "ok"}
 
-    event_request = adapter.normalize(payload, event_type=event_type or "event")
+    try:
+        event_request = adapter.normalize(payload, event_type=event_type or "event")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(400, "invalid_github_payload") from exc
     return await _ingest_with_backpressure(
         request=request,
         session=session,
@@ -241,9 +268,7 @@ async def gmail_provider_webhook(
     if not verified.ok:
         raise HTTPException(status_code=401, detail=verified.reason)
 
-    payload = await request.json()
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail="invalid_payload")
+    payload = _parse_object(await request.body())
 
     event_request, dedup_key = adapter.normalize(payload)
     return await _ingest_with_backpressure(
@@ -269,11 +294,8 @@ async def google_calendar_provider_webhook(
     if not verified.ok:
         raise HTTPException(status_code=401, detail=verified.reason)
 
-    payload: dict[str, Any] = {}
-    if request.headers.get("content-type", "").startswith("application/json"):
-        maybe_payload = await request.json()
-        if isinstance(maybe_payload, dict):
-            payload = maybe_payload
+    body = await request.body()
+    payload = _parse_object(body) if body else {}
 
     event_request = adapter.normalize(headers, payload)
     return await _ingest_with_backpressure(
@@ -301,11 +323,13 @@ async def custom_provider_webhook(
         raise HTTPException(status_code=404, detail="unknown_custom_provider")
 
     expected_secret = custom.get("webhook_secret", "").strip()
-    if expected_secret and webhook_token != expected_secret:
+    if not valid_token(
+        services.settings, expected_secret or services.settings.webhook_shared_secret, webhook_token
+    ):
         raise HTTPException(status_code=401, detail="invalid_custom_webhook_secret")
 
     channel = custom.get("source", "custom")
-    event_request = normalize_webhook_payload(channel, payload)
+    event_request = _normalize_channel(channel, payload)
 
     normalized_provider = str(custom.get("provider", provider)).strip().lower()
     if normalized_provider and not event_request.source_ref.startswith(f"{normalized_provider}:"):

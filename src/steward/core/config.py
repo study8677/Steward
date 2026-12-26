@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     chat_webhook_secret: str = ""
     calendar_webhook_secret: str = ""
     screen_webhook_secret: str = ""
+    allow_insecure_dev_webhooks: bool = False
     webhook_shared_secret: str = ""
 
     email_outbound_enabled: bool = False

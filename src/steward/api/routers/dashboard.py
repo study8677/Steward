@@ -64,9 +64,8 @@ async def execution_record(
     if safe_name != filename or not safe_name.endswith(".md"):
         raise HTTPException(status_code=400, detail="invalid_record_filename")
 
-    journal_path = Path(services.settings.brain_dir).expanduser().resolve() / "journal" / safe_name
-    if not journal_path.exists():
+    content = services.memory_manager.read_file(f"journal/{safe_name}")
+    if content is None:
         raise HTTPException(status_code=404, detail="record_not_found")
 
-    content = journal_path.read_text(encoding="utf-8")
     return PlainTextResponse(content=content, media_type="text/markdown; charset=utf-8")
