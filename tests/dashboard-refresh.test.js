@@ -10,7 +10,7 @@ const initial = {
   open_conflicts: [{ conflict_id: "old" }],
 };
 
-async function dashboard(snapshot) {
+async function dashboard(snapshot, ingest) {
   const elements = new Map();
   function element(id) {
     if (!elements.has(id)) {
@@ -30,9 +30,10 @@ async function dashboard(snapshot) {
   const context = vm.createContext({
     document: { documentElement: {}, getElementById: element, querySelector: element, addEventListener() {} },
     localStorage: { getItem: () => "en" },
-    window: { Notification }, Notification, setInterval() {},
+    window: { Notification, setTimeout() {} }, Notification, setInterval() {},
     Date: class { toLocaleTimeString() { return time; } },
-    async fetch(url) {
+    async fetch(url, options) {
+      if (url === "/api/v1/events/ingest-nl") return ingest(JSON.parse(options.body));
       if (url !== "/api/v1/dashboard/snapshot") return { ok: true, json: () => ({}) };
       if (snapshot instanceof Error) throw snapshot;
       return snapshot === null ? { ok: false, status: 503 } : { ok: true, json: () => snapshot };
@@ -81,4 +82,60 @@ test("only successful snapshots establish or clear the baseline", async () => {
   assert.equal(element("conflict-badge").textContent, "0");
   await refresh(initial);
   assert.deepEqual(notifications, ["1 new plans waiting", "1 new conflicts detected"]);
+});
+
+async function pendingSubmission() {
+  let respond, submitted;
+  const response = new Promise((resolve) => { respond = resolve; });
+  const { element } = await dashboard(initial, (body) => {
+    submitted = body;
+    return response;
+  });
+  const form = element("event-form");
+  const input = element("event-input");
+  const button = form.querySelector("button[type='submit']");
+  input.value = "  Draft A  ";
+  input.style = { height: "48px" };
+  form.reset = () => { input.value = ""; };
+  const pending = form.submit({ preventDefault() {} });
+  assert.deepEqual(submitted, { text: "Draft A", source_hint: "manual" });
+  assert.equal(button.disabled, true);
+  return {
+    input,
+    async finish(ok) {
+      respond({ ok, json: () => ({ plan_id: "one" }) });
+      await pending;
+      assert.equal(button.disabled, false);
+      assert.equal(button.textContent, "Send");
+      assert.equal(element("event-result").textContent, ok ? "Action triggered, plan: one" : "Error submitting event.");
+    },
+  };
+}
+
+test("successful submission clears an unchanged draft and resets its height", async () => {
+  const { input, finish } = await pendingSubmission();
+  await finish(true);
+  assert.equal(input.value, "");
+  assert.equal(input.style.height, "auto");
+});
+
+test("successful submission preserves newer edits, including whitespace", async () => {
+  for (const draft of ["Draft B", "  Draft A  \n"]) {
+    const { input, finish } = await pendingSubmission();
+    input.value = draft;
+    input.style.height = "96px";
+    await finish(true);
+    assert.equal(input.value, draft);
+    assert.equal(input.style.height, "96px");
+  }
+});
+
+test("failed submission preserves both unchanged and edited drafts", async () => {
+  for (const draft of ["  Draft A  ", "Draft B"]) {
+    const { input, finish } = await pendingSubmission();
+    input.value = draft;
+    await finish(false);
+    assert.equal(input.value, draft);
+    assert.equal(input.style.height, "48px");
+  }
 });
