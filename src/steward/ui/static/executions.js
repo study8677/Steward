@@ -381,26 +381,32 @@ function renderExecutions(items) {
   executionListEl.innerHTML = list.map((item) => renderExecutionCard(item)).join("");
 }
 
-let refreshInFlight = false;
+let activeRefresh = null;
 
 async function refreshAll() {
-  if (refreshInFlight) {
+  if (activeRefresh?.lang === currentLang) {
     return;
   }
-  refreshInFlight = true;
+  // A language switch supersedes the request, even if we later switch back.
+  const request = { lang: currentLang };
+  activeRefresh = request;
   refreshBtn.disabled = true;
   try {
-    const payload = await fetchApi(`/api/v1/dashboard/executions?limit=50&lang=${encodeURIComponent(currentLang)}`);
+    const payload = await fetchApi(`/api/v1/dashboard/executions?limit=50&lang=${encodeURIComponent(request.lang)}`);
+    if (activeRefresh !== request) return;
     renderExecutions(payload?.items || []);
     lastUpdatedEl.textContent = `${t("last_updated")} ${fmtNow()}`;
   } catch (error) {
+    if (activeRefresh !== request) return;
     emptyTextEl.classList.remove("hidden");
     emptyTextEl.textContent = `${t("no_records")} (${error instanceof Error ? error.message : "error"})`;
     executionListEl.innerHTML = "";
     renderMetrics([]);
   } finally {
-    refreshBtn.disabled = false;
-    refreshInFlight = false;
+    if (activeRefresh === request) {
+      refreshBtn.disabled = false;
+      activeRefresh = null;
+    }
   }
 }
 
