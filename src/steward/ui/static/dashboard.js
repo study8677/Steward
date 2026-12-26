@@ -570,7 +570,8 @@ function renderRuntimeLogs(items) {
 
 async function submitEvent(event) {
   event.preventDefault();
-  const text = eventInputEl.value.trim();
+  const submittedDraft = eventInputEl.value;
+  const text = submittedDraft.trim();
   if (!text) {
     return;
   }
@@ -592,8 +593,10 @@ async function submitEvent(event) {
 
     const data = await response.json();
     eventResultEl.textContent = t("event_submit_success", { id: data.plan_id });
-    eventFormEl.reset();
-    eventInputEl.style.height = "auto";
+    if (eventInputEl.value === submittedDraft) {
+      eventFormEl.reset();
+      eventInputEl.style.height = "auto";
+    }
     await refreshAll();
   } catch (_) {
     eventResultEl.textContent = t("event_submit_failed");
