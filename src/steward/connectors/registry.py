@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
+
 from steward.connectors.base import Connector, ConnectorHealth
 from steward.connectors.calendar import CalendarConnector
 from steward.connectors.chat import ChatConnector
@@ -18,9 +21,9 @@ class ConnectorRegistry:
     """连接器注册与路由。"""
 
     def __init__(self, settings: Settings) -> None:
-        self._runtime = ConnectorRuntimeRunner()
+        self._runtime = ConnectorRuntimeRunner(Path(settings.connector_specs_dir))
         self._connectors: dict[str, Connector] = {
-            "manual": ManualConnector(brain_dir=settings.brain_dir),
+            "manual": ManualConnector(brain_dir=settings.brain_dir, timezone=settings.timezone),
             "github": GitHubConnector(
                 token=settings.github_token,
                 repos=settings.github_repos,
@@ -74,5 +77,10 @@ class ConnectorRegistry:
         """返回所有连接器健康状态。"""
         health_map: dict[str, ConnectorHealth] = {}
         for name, connector in self._connectors.items():
-            health_map[name] = await connector.health()
+            try:
+                health_map[name] = await asyncio.wait_for(connector.health(), timeout=12)
+            except Exception as exc:
+                health_map[name] = ConnectorHealth(
+                    False, code="health_check_failed", message=type(exc).__name__
+                )
         return health_map

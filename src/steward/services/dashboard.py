@@ -24,6 +24,17 @@ from steward.infra.db.models import (
 from steward.services.model_gateway import ModelGateway
 
 
+def _log_time(item: dict[str, str]) -> datetime:
+    timestamp = datetime.fromisoformat(item["timestamp"])
+    return timestamp.astimezone(UTC) if timestamp.tzinfo else timestamp.replace(tzinfo=UTC)
+
+
+def _cache_summary(cache: dict[str, str], key: str, value: str) -> None:
+    cache[key] = value
+    if len(cache) > 500:
+        del cache[next(iter(cache))]
+
+
 class DashboardService:
     """生成运行总览、待确认项与连接器状态。"""
 
@@ -84,7 +95,11 @@ class DashboardService:
             select(ActionPlan, TaskCandidate)
             .join(TaskCandidate, ActionPlan.task_id == TaskCandidate.task_id)
             .where(
-                ActionPlan.requires_confirmation.is_(True),
+                (ActionPlan.execution_status == "pending_confirmation")
+                | (
+                    (ActionPlan.execution_status == "idle")
+                    & ActionPlan.requires_confirmation.is_(True)
+                ),
                 ActionPlan.state.in_(
                     [
                         PlanState.PLANNED.value,
@@ -785,7 +800,7 @@ class DashboardService:
                 cache_key = str(item["cache_key"])
                 decision_id = str(item["decision_id"])
                 summary = generated.get(decision_id, "")
-                self._runtime_decision_summary_cache[cache_key] = summary
+                _cache_summary(self._runtime_decision_summary_cache, cache_key, summary)
 
         for decision, _plan, task in decision_rows:
             gate_label = self._gate_label(decision.gate_result)
@@ -803,7 +818,7 @@ class DashboardService:
                 }
             )
 
-        logs.sort(key=lambda item: item["timestamp"], reverse=True)
+        logs.sort(key=_log_time, reverse=True)
         return logs[:limit]
 
     async def _get_pending_plan_human_summary(
@@ -831,5 +846,5 @@ class DashboardService:
             reversibility=reversibility,
             steps=steps,
         )
-        self._pending_summary_cache[cache_key] = summary
+        _cache_summary(self._pending_summary_cache, cache_key, summary)
         return summary

@@ -9,6 +9,14 @@ import httpx
 from steward.connectors.base import ConnectorHealth, ExecutionResult
 
 
+def _items(response: httpx.Response) -> list[dict[str, Any]]:
+    try:
+        data = response.json()
+    except ValueError:
+        return []
+    return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+
 class GitHubConnector:
     """GitHub 连接器实现——真实拉取用户通知、Issue、PR。"""
 
@@ -86,17 +94,17 @@ class GitHubConnector:
         except httpx.HTTPError:
             return []
 
-        if response.status_code >= 400:
+        if not response.is_success:
             return []
 
-        notifications = response.json()
-        if not isinstance(notifications, list):
-            return []
+        notifications = _items(response)
 
         events: list[dict[str, object]] = []
         for notif in notifications[:20]:
             subject = notif.get("subject", {})
             repo = notif.get("repository", {})
+            if not isinstance(subject, dict) or not isinstance(repo, dict):
+                continue
             repo_full_name = repo.get("full_name", "unknown/unknown")
             subject_title = subject.get("title", "GitHub notification")
             subject_type = subject.get("type", "Unknown")
@@ -127,12 +135,10 @@ class GitHubConnector:
         except httpx.HTTPError:
             return []
 
-        if response.status_code >= 400:
+        if not response.is_success:
             return []
 
-        items = response.json()
-        if not isinstance(items, list):
-            return []
+        items = _items(response)
 
         events: list[dict[str, object]] = []
         for item in items:
@@ -142,8 +148,14 @@ class GitHubConnector:
 
             number = item.get("number", 0)
             title = item.get("title", "")
-            user = item.get("user", {}).get("login", "unknown")
-            labels = [label.get("name", "") for label in item.get("labels", [])]
+            author = item.get("user")
+            user = author.get("login", "unknown") if isinstance(author, dict) else "unknown"
+            raw_labels = item.get("labels")
+            labels = (
+                [label.get("name", "") for label in raw_labels if isinstance(label, dict)]
+                if isinstance(raw_labels, list)
+                else []
+            )
 
             events.append(
                 {
@@ -170,20 +182,24 @@ class GitHubConnector:
         except httpx.HTTPError:
             return []
 
-        if response.status_code >= 400:
+        if not response.is_success:
             return []
 
-        items = response.json()
-        if not isinstance(items, list):
-            return []
+        items = _items(response)
 
         events: list[dict[str, object]] = []
         for item in items:
             number = item.get("number", 0)
             title = item.get("title", "")
-            user = item.get("user", {}).get("login", "unknown")
+            author = item.get("user")
+            user = author.get("login", "unknown") if isinstance(author, dict) else "unknown"
             draft = item.get("draft", False)
-            labels = [label.get("name", "") for label in item.get("labels", [])]
+            raw_labels = item.get("labels")
+            labels = (
+                [label.get("name", "") for label in raw_labels if isinstance(label, dict)]
+                if isinstance(raw_labels, list)
+                else []
+            )
 
             status = "Draft" if draft else "Open"
             events.append(
@@ -206,10 +222,15 @@ class GitHubConnector:
         if not isinstance(payload, dict):
             return ExecutionResult(success=False, reversible=True, detail="payload_invalid")
 
-        if action_type == "add_issue_comment":
-            return await self._add_issue_comment(payload)
-        if action_type == "set_issue_state":
-            return await self._set_issue_state(payload)
+        try:
+            if action_type == "add_issue_comment":
+                return await self._add_issue_comment(payload)
+            if action_type == "set_issue_state":
+                return await self._set_issue_state(payload)
+        except TypeError, ValueError, OverflowError:
+            return ExecutionResult(False, True, "invalid_issue_number")
+        except httpx.HTTPError:
+            return ExecutionResult(False, False, "github_unreachable")
 
         return ExecutionResult(success=False, reversible=True, detail=f"unsupported:{action_type}")
 
@@ -226,12 +247,11 @@ class GitHubConnector:
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.post(url, headers=self._headers, json={"body": body})
 
-        if response.status_code >= 400:
+        if not response.is_success:
             return ExecutionResult(
                 success=False,
                 reversible=True,
                 detail=f"github_error:{response.status_code}",
-                data={"body": response.text},
             )
 
         return ExecutionResult(success=True, reversible=True, detail="comment_created")
@@ -251,12 +271,11 @@ class GitHubConnector:
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.patch(url, headers=self._headers, json={"state": state})
 
-        if response.status_code >= 400:
+        if not response.is_success:
             return ExecutionResult(
                 success=False,
                 reversible=False,
                 detail=f"github_error:{response.status_code}",
-                data={"body": response.text},
             )
 
         return ExecutionResult(success=True, reversible=False, detail="issue_state_updated")
@@ -268,11 +287,14 @@ class GitHubConnector:
                 healthy=False, code="missing_token", message="STEWARD_GITHUB_TOKEN empty"
             )
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(f"{self._base_url}/rate_limit", headers=self._headers)
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(f"{self._base_url}/rate_limit", headers=self._headers)
+        except httpx.HTTPError:
+            return ConnectorHealth(False, code="github_unreachable")
 
-        if response.status_code >= 400:
+        if not response.is_success:
             return ConnectorHealth(
-                False, code=f"http_{response.status_code}", message=response.text
+                False, code=f"http_{response.status_code}", message="GitHub request failed"
             )
         return ConnectorHealth(True)

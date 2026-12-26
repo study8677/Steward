@@ -38,7 +38,9 @@ class ContextSpaceService:
         if decision.target != "NEW":
             for candidate in candidates:
                 if candidate.space_id == decision.target:
-                    candidate.evidence_events.append(event.event_id)
+                    # 路由可能等待模型响应，合并前重新加载并锁定最新证据。
+                    await session.refresh(candidate, with_for_update=True)
+                    candidate.evidence_events = [*candidate.evidence_events, event.event_id]
                     candidate.entity_set = sorted(set(candidate.entity_set + event.entity_set))
                     candidate.space_score = max(candidate.space_score, decision.confidence)
                     candidate.last_reactivated_at = datetime.now(UTC)

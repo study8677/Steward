@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,9 @@ class ConnectorRuntimeRunner:
         missing = [
             field
             for field in action.required_payload_fields
-            if payload.get(field) is None or payload.get(field) == "" or payload.get(field) == []
+            if payload.get(field) is None
+            or not str(payload.get(field)).strip()
+            or payload.get(field) == []
         ]
         if missing:
             return False, f"missing_payload_fields:{','.join(missing)}", action
@@ -62,13 +65,9 @@ class ConnectorRuntimeRunner:
         for path in sorted(self._specs_dir.glob("*.yaml")):
             try:
                 raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-            except OSError, yaml.YAMLError:
-                continue
-            if not isinstance(raw, dict):
-                continue
-            try:
                 spec = ConnectorSpec.model_validate(raw)
-            except Exception:
+            except OSError, yaml.YAMLError, ValueError:
+                logging.getLogger(__name__).warning("Invalid connector specification: %s", path)
                 continue
             loaded[spec.connector] = spec
         return loaded

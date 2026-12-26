@@ -11,6 +11,7 @@ from steward.core.config import Settings, get_settings
 from steward.core.logging import configure_logging
 from steward.core.model_config import enforce_model_config
 from steward.infra.db.session import db
+from steward.runtime.execution.dispatcher import commit_and_publish
 from steward.services.container import ServiceContainer, build_service_container
 
 app = typer.Typer(help="Steward CLI")
@@ -58,7 +59,7 @@ def confirm(plan_id: str) -> None:
         _settings, services = _init_services()
         async with db.session_factory() as session:
             plan = await services.plan_control_service.confirm(session, plan_id)
-            await session.commit()
+            await commit_and_publish(session)
             typer.echo(f"confirmed: {plan.plan_id} -> {plan.state}")
         await db.dispose()
 
@@ -73,7 +74,7 @@ def reject(plan_id: str) -> None:
         _settings, services = _init_services()
         async with db.session_factory() as session:
             plan = await services.plan_control_service.reject(session, plan_id)
-            await session.commit()
+            await commit_and_publish(session)
             typer.echo(f"rejected: {plan.plan_id} -> {plan.state}")
         await db.dispose()
 

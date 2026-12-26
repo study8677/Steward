@@ -28,7 +28,7 @@ class ScreenConnector:
         action_type = str(action.get("action_type", "collect_screen_signal"))
         if action_type != "collect_screen_signal":
             return ExecutionResult(success=False, reversible=True, detail="screen_read_only")
-        return ExecutionResult(success=True, reversible=True, detail="screen:signal_collected")
+        return ExecutionResult(success=False, reversible=True, detail="screen:push_only")
 
     async def health(self) -> ConnectorHealth:
         """返回健康状态。"""

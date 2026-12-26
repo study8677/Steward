@@ -65,6 +65,7 @@ class ExecutionAgent:
         event_summary: str,
         plan_id: str = "",
         extra_context: str = "",
+        observe_only: bool = False,
     ) -> ExecutionResult:
         """执行一个任务。
 
@@ -73,13 +74,24 @@ class ExecutionAgent:
             event_summary: 触发事件的自然语言摘要。
             plan_id: 关联的 ActionPlan ID。
             extra_context: 额外上下文信息。
+            observe_only: 自己的评论只记日志，不调用模型。
 
         Returns:
             ExecutionResult: 执行结果。
         """
-        import litellm
+        if observe_only:
+            result = await self._tool_registry.execute_tool(
+                "record_note", {"summary": event_summary}
+            )
+            detail = str(result.get("recorded") or result.get("error"))
+            return ExecutionResult(bool(result.get("success")), detail, detail, 0)
 
-        tools = self._tool_registry.get_tools_schema()
+        try:
+            import litellm
+        except ImportError:
+            return ExecutionResult(False, "LiteLLM unavailable", "missing_litellm", 0)
+
+        tools, executors = self._tool_registry.snapshot()
         user_prompt = self._build_prompt(
             intent=intent,
             event_summary=event_summary,
@@ -100,13 +112,14 @@ class ExecutionAgent:
             plan_id=plan_id[:8] if plan_id else "N/A",
             intent=intent,
             model=model,
-            api_base=api_base[:40] if api_base else "N/A",
             tools_count=len(tools),
             max_turns=self._max_turns,
         )
 
         turns_used = 0
         final_text = ""
+        tools_attempted = False
+        tool_succeeded = False
 
         try:
             for turn in range(self._max_turns):
@@ -114,7 +127,7 @@ class ExecutionAgent:
 
                 # 调用大模型
                 response = await litellm.acompletion(
-                    model=f"openai/{model}",
+                    model=model if "/" in model else f"openai/{model}",
                     messages=messages,
                     tools=tools if tools else None,
                     tool_choice="auto" if tools else None,
@@ -124,6 +137,8 @@ class ExecutionAgent:
                     timeout=self._settings.model_timeout_ms / 1000,
                 )
 
+                if not getattr(response, "choices", None):
+                    return ExecutionResult(False, "empty_choices", "", turns_used)
                 choice = response.choices[0]
                 assistant_msg = choice.message
 
@@ -136,26 +151,34 @@ class ExecutionAgent:
                 if not tool_calls:
                     # 没有工具调用 = 任务完成
                     final_text = str(getattr(assistant_msg, "content", "") or "")
+                    if not final_text.strip():
+                        return ExecutionResult(False, "empty_response", "", turns_used)
                     break
 
                 # 执行每个工具调用
                 for tc in tool_calls:
+                    tools_attempted = True
                     func_name = tc.function.name
                     try:
                         func_args = json.loads(tc.function.arguments)
-                    except json.JSONDecodeError:
-                        func_args = {}
+                    except ValueError, TypeError:
+                        func_args = None
 
                     logger.info(
                         "tool_call",
                         plan_id=plan_id[:8] if plan_id else "N/A",
                         turn=turn,
                         tool=func_name,
-                        args=str(func_args)[:100],
                     )
 
-                    result = await self._tool_registry.execute_tool(func_name, func_args)
+                    if isinstance(func_args, dict):
+                        result = await self._tool_registry.execute_tool(
+                            func_name, func_args, executors
+                        )
+                    else:
+                        result = {"success": False, "error": "invalid_tool_arguments"}
 
+                    tool_succeeded |= result.get("success") is True
                     # 将工具结果作为 tool message 反馈给大模型
                     messages.append(
                         {
@@ -166,8 +189,14 @@ class ExecutionAgent:
                     )
             else:
                 # 达到最大轮次
-                final_text = f"已达到最大执行轮次 ({self._max_turns})，任务可能未完全完成。"
+                return ExecutionResult(
+                    False, f"已达到最大执行轮次 ({self._max_turns})", "max_turns", turns_used
+                )
 
+            if tools_attempted and not tool_succeeded:
+                return ExecutionResult(
+                    False, "all_tool_calls_failed", final_text[:2000], turns_used
+                )
             logger.info(
                 "execution_agent_completed",
                 plan_id=plan_id[:8] if plan_id else "N/A",
@@ -186,13 +215,12 @@ class ExecutionAgent:
             logger.error(
                 "execution_agent_failed",
                 plan_id=plan_id[:8] if plan_id else "N/A",
-                error=str(exc),
                 error_type=type(exc).__name__,
             )
             return ExecutionResult(
                 success=False,
-                summary=f"执行失败: {type(exc).__name__}: {str(exc)[:200]}",
-                detail=str(exc)[:2000],
+                summary=f"执行失败: {type(exc).__name__}",
+                detail=type(exc).__name__,
                 turns_used=turns_used,
             )
 

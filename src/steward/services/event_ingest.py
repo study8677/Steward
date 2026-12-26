@@ -13,6 +13,7 @@ from steward.domain.enums import GateResult, PlanState, RiskLevel, SourceType
 from steward.domain.schemas import EventIngestRequest, EventIngestResponse
 from steward.infra.db.models import ContextEvent
 from steward.observability.metrics import EVENT_INGESTED_TOTAL, GATE_RESULT_TOTAL
+from steward.runtime.execution.dispatcher import commit_and_publish
 from steward.services.action_runner import ActionRunnerService
 from steward.services.conflict import ConflictService
 from steward.services.context_space import ContextSpaceService
@@ -88,17 +89,12 @@ class EventIngestService:
             source=event.source,
             summary=event.summary[:50],
         )
-        if self._waiting_service is not None and event.match_key:
-            resumed = await self._waiting_service.resume_by_match_key(session, event.match_key)
-            if resumed:
-                self._logger.info("waiting_plans_resumed", match_key=event.match_key, count=resumed)
-
         space = await self._context_space_service.route_event(session, event)
         task, plan = await self._planner_service.build_plan(session, event, space)
 
         conflict = await self._conflict_service.detect_plan_time_conflict(session, plan)
         if conflict is not None and conflict.resolution == "escalate":
-            await session.commit()
+            await commit_and_publish(session)
             GATE_RESULT_TOTAL.labels(result=GateResult.CONFIRM.value).inc()
             return EventIngestResponse(
                 event_id=event.event_id,
@@ -109,6 +105,11 @@ class EventIngestService:
                 dispatch_id=plan.dispatch_id,
                 execution_status=plan.execution_status,
             )
+
+        if self._waiting_service is not None and event.match_key:
+            resumed = await self._waiting_service.resume_by_match_key(session, event.match_key)
+            if resumed:
+                self._logger.info("waiting_plans_resumed", match_key=event.match_key, count=resumed)
 
         risk_level = RiskLevel(task.risk_level)
         gate_result, gate_reason = await self._policy_gate_service.evaluate(
@@ -132,7 +133,7 @@ class EventIngestService:
         )
 
         await self._action_runner_service.execute_with_gate(session, plan, gate_result, gate_reason)
-        await session.commit()
+        await commit_and_publish(session)
 
         return EventIngestResponse(
             event_id=event.event_id,

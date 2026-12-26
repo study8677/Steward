@@ -113,12 +113,13 @@ def build_service_container(settings: Settings) -> ServiceContainer:
         feedback_service=feedback_service,
     )
 
-    memory_manager = MemoryManager(brain_dir=settings.brain_dir)
+    memory_manager = MemoryManager(brain_dir=settings.brain_dir, timezone=settings.timezone)
     memory_manager.ensure_structure()
     recorder_agent = RecorderAgent(memory_manager)
 
     tool_registry = ToolRegistry(
         integration_config=integration_config_service,
+        memory=memory_manager,
         workspace_dir=".",
     )
     execution_agent = ExecutionAgent(tool_registry=tool_registry, settings=settings)

@@ -27,15 +27,18 @@ class WebhookBackpressureService:
         max_events_per_window: int = 120,
         window_seconds: int = 10,
         dedup_ttl_seconds: int = 120,
+        max_dedup_entries: int = 10000,
     ) -> None:
         self._max_inflight_per_provider = max_inflight_per_provider
         self._max_events_per_window = max_events_per_window
         self._window = timedelta(seconds=window_seconds)
         self._dedup_ttl = timedelta(seconds=dedup_ttl_seconds)
 
+        self._max_entries = max(1, max_dedup_entries)
         self._lock = asyncio.Lock()
         self._inflight: dict[str, int] = defaultdict(int)
         self._recent_events: dict[str, deque[datetime]] = defaultdict(deque)
+        self._pending: set[tuple[str, str]] = set()
         self._dedup_cache: dict[tuple[str, str], datetime] = {}
 
     async def admit(self, provider: str, dedup_key: str | None) -> BackpressureAdmission:
@@ -46,6 +49,8 @@ class WebhookBackpressureService:
 
             if dedup_key:
                 dedup_token = (provider, dedup_key)
+                if dedup_token in self._pending:
+                    return BackpressureAdmission(False, True, "in_progress")
                 if dedup_token in self._dedup_cache:
                     return BackpressureAdmission(
                         accepted=False,
@@ -71,22 +76,39 @@ class WebhookBackpressureService:
             self._inflight[provider] += 1
             events.append(now)
             if dedup_key:
-                self._dedup_cache[(provider, dedup_key)] = now + self._dedup_ttl
+                self._pending.add((provider, dedup_key))
 
             return BackpressureAdmission(accepted=True, duplicate=False, reason="admitted")
 
-    async def release(self, provider: str) -> None:
-        """释放 in-flight 计数。"""
+    async def release(
+        self, provider: str, dedup_key: str | None = None, *, succeeded: bool = True
+    ) -> None:
+        """结束处理，仅对成功入库的事件开始计算去重期限。"""
         async with self._lock:
+            if dedup_key:
+                token = (provider, dedup_key)
+                self._pending.discard(token)
+                if succeeded:
+                    if len(self._dedup_cache) >= self._max_entries:
+                        self._dedup_cache.pop(next(iter(self._dedup_cache)))
+                    self._dedup_cache[token] = datetime.now(UTC) + self._dedup_ttl
             current = self._inflight.get(provider, 0)
-            self._inflight[provider] = max(0, current - 1)
+            if current > 1:
+                self._inflight[provider] = current - 1
+            else:
+                self._inflight.pop(provider, None)
 
     def _cleanup(self, now: datetime) -> None:
         """清理窗口和去重缓存。"""
-        for _provider, events in self._recent_events.items():
+        for provider, events in list(self._recent_events.items()):
             while events and now - events[0] > self._window:
                 events.popleft()
+            if not events:
+                del self._recent_events[provider]
 
-        expired = [key for key, expiry in self._dedup_cache.items() if expiry <= now]
-        for key in expired:
-            self._dedup_cache.pop(key, None)
+        # 固定 TTL，字典按写入顺序排列，无需每次遍历全部有效键。
+        while self._dedup_cache:
+            oldest = next(iter(self._dedup_cache))
+            if self._dedup_cache[oldest] > now:
+                break
+            del self._dedup_cache[oldest]

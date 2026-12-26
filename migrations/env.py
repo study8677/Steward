@@ -21,7 +21,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 settings = get_settings()
-config.set_main_option("sqlalchemy.url", settings.database_url)
+config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 
@@ -75,10 +75,11 @@ async def run_migrations_online_async() -> None:
         future=True,
     )
 
-    async with connectable.connect() as connection:
-        await connection.run_sync(_run_migrations_in_connection)
-
-    await connectable.dispose()
+    try:
+        async with connectable.connect() as connection:
+            await connection.run_sync(_run_migrations_in_connection)
+    finally:
+        await connectable.dispose()
 
 
 if context.is_offline_mode():

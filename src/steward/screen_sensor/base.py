@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 import httpx
+
+
+def run_sensor_command(command: list[str]) -> subprocess.CompletedProcess[str]:
+    """限制平台探测命令的执行时间。"""
+    try:
+        return subprocess.run(command, check=False, capture_output=True, text=True, timeout=5)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("sensor_command_timeout") from exc
 
 
 @dataclass(slots=True)

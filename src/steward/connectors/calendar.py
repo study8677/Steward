@@ -74,7 +74,7 @@ class CalendarConnector:
                     auth=(self._caldav_user, self._caldav_password),
                 )
         except httpx.HTTPError as exc:
-            logger.warning("caldav_pull_failed", error=str(exc))
+            logger.warning("caldav_pull_failed", error=type(exc).__name__)
             return []
 
         if response.status_code >= 400:
@@ -123,9 +123,8 @@ class CalendarConnector:
         if action_type not in {"create_event", "update_event", "cancel_event"}:
             return ExecutionResult(success=False, reversible=True, detail="unsupported_action")
 
-        reversible = action_type in {"update_event", "cancel_event"}
         return ExecutionResult(
-            success=True, reversible=reversible, detail=f"calendar:{action_type}"
+            success=False, reversible=True, detail=f"not_implemented:{action_type}"
         )
 
     async def health(self) -> ConnectorHealth:
@@ -137,16 +136,21 @@ class CalendarConnector:
 
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.options(
+                response = await client.request(
+                    "OPTIONS",
                     self._caldav_url,
                     auth=(self._caldav_user, self._caldav_password) if self._caldav_user else None,
                 )
         except httpx.HTTPError as exc:
-            return ConnectorHealth(healthy=False, code="caldav_unreachable", message=str(exc))
+            return ConnectorHealth(
+                healthy=False, code="caldav_unreachable", message=type(exc).__name__
+            )
 
         if response.status_code >= 400:
             return ConnectorHealth(
-                healthy=False, code=f"caldav_http_{response.status_code}", message=response.text
+                healthy=False,
+                code=f"caldav_http_{response.status_code}",
+                message="CalDAV request failed",
             )
 
         return ConnectorHealth(healthy=True)

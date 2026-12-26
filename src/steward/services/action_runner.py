@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from steward.connectors.registry import ConnectorRegistry
 from steward.domain.enums import DecisionOutcome, GateResult, PlanState
 from steward.domain.state_machine import can_transition
-from steward.infra.db.models import ActionPlan
+from steward.infra.db.models import ActionPlan, WaitingTrigger
 from steward.observability.metrics import ACTION_EXECUTION_TOTAL
 from steward.runtime.execution.dispatcher import ExecutionDispatcher
 from steward.services.decision_log import DecisionLogService
@@ -60,6 +58,19 @@ class ActionRunnerService:
                     plan.state = PlanState.FAILED.value
             else:
                 plan.execution_status = "pending_confirmation"
+            return plan
+
+        if plan.wait_condition and plan.resume_trigger:
+            plan.state = PlanState.WAITING.value
+            plan.execution_status = "waiting"
+            session.add(
+                WaitingTrigger(
+                    plan_id=plan.plan_id,
+                    match_key=plan.resume_trigger,
+                    expires_at=plan.wait_timeout_at,
+                )
+            )
+            await session.flush()
             return plan
 
         if not self._execution_enabled:
@@ -171,6 +182,7 @@ class ActionRunnerService:
         ):
             plan.state = PlanState.GATED.value
             plan.execution_status = "pending_confirmation"
+            plan.wait_condition = None
             await self._decision_log_service.append(
                 session,
                 plan_id=plan.plan_id,
@@ -187,16 +199,10 @@ class ActionRunnerService:
         if plan.state == PlanState.WAITING.value and can_transition(
             PlanState.WAITING, PlanState.GATED
         ):
-            plan.state = PlanState.GATED.value
-            plan.execution_status = "queued"
-            plan.wait_timeout_at = datetime.now(UTC)
-            await self._decision_log_service.append(
-                session,
-                plan_id=plan.plan_id,
-                gate_result=GateResult.AUTO,
-                state_from=PlanState.WAITING.value,
-                state_to=PlanState.GATED.value,
-                reason="resume_trigger_matched",
-                outcome=DecisionOutcome.SUCCEEDED,
+            plan.wait_timeout_at = None
+            plan.wait_condition = None
+            plan.resume_trigger = None
+            return await self.execute_with_gate(
+                session, plan, GateResult.AUTO, "resume_trigger_matched"
             )
         return plan

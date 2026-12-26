@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +26,13 @@ class SpaceCandidate:
     space_id: str
     focus_ref: str
     entities: list[str]
+
+
+def _safe_json(response: httpx.Response) -> Any:
+    try:
+        return response.json()
+    except ValueError, RecursionError:
+        return None
 
 
 class ModelGateway:
@@ -134,29 +143,7 @@ class ModelGateway:
             ],
             "temperature": 0.0,
         }
-        timeout = self._settings.model_timeout_ms / 1000
-        headers = {
-            "Authorization": f"Bearer {self._settings.model_api_key}",
-            "Content-Type": "application/json",
-        }
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(
-                    f"{self._settings.model_base_url}/chat/completions",
-                    json=payload,
-                    headers=headers,
-                )
-        except httpx.HTTPError:
-            return heuristic
-
-        if response.status_code >= 400:
-            return heuristic
-
-        data = response.json()
-        choices = data.get("choices", [])
-        if not choices:
-            return heuristic
-        content = str(choices[0].get("message", {}).get("content", "")).strip()
+        content = await self._chat_completion(payload)
         if not content:
             return heuristic
         return self._normalize_pending_summary(content, fallback=heuristic)
@@ -207,46 +194,9 @@ class ModelGateway:
             "temperature": 0.0,
         }
 
-        timeout = self._settings.model_timeout_ms / 1000
-        headers = {
-            "Authorization": f"Bearer {self._settings.model_api_key}",
-            "Content-Type": "application/json",
-        }
-        self._logger.info(
-            "summarize_executed_plan_start",
-            plan_id=plan_id[:8],
-            model=self._settings.model_default,
-            base_url=self._settings.model_base_url,
-        )
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(
-                    f"{self._settings.model_base_url}/chat/completions",
-                    json=payload,
-                    headers=headers,
-                )
-        except httpx.HTTPError as exc:
-            self._logger.error("summarize_executed_plan_http_error", error=str(exc))
-            return fallback
-
-        if response.status_code >= 400:
-            self._logger.error(
-                "summarize_executed_plan_api_error",
-                status_code=response.status_code,
-                body=response.text[:200],
-            )
-            return fallback
-
-        data = response.json()
-        choices = data.get("choices", [])
-        if not choices:
-            self._logger.warning("summarize_executed_plan_empty_choices", data=str(data)[:200])
-            return fallback
-
-        content = str(choices[0].get("message", {}).get("content", "")).strip()
+        content = await self._chat_completion(payload)
         if not content:
             return fallback
-
         # Clean up output
         text = self._normalize_executed_summary(content, content_level=level, fallback=fallback)
         self._logger.info("summarize_executed_plan_ok", plan_id=plan_id[:8], summary=text[:50])
@@ -368,7 +318,7 @@ class ModelGateway:
         candidate_steps: list[dict[str, Any]],
     ) -> dict[str, Any]:
         """Use LLM to produce a structured executable plan draft for one event."""
-        fallback = {
+        fallback: dict[str, Any] = {
             "intent": default_intent,
             "risk_level": default_risk_level,
             "priority": default_priority,
@@ -442,7 +392,8 @@ class ModelGateway:
 
         raw_steps = parsed.get("steps", candidate_steps)
         steps = self._normalize_plan_steps(raw_steps)
-        if not steps:
+        if not isinstance(raw_steps, list) or len(steps) != len(raw_steps) or not steps:
+            requires_confirmation = True
             steps = fallback["steps"]
 
         wait_condition_raw = parsed.get("wait_condition")
@@ -481,7 +432,7 @@ class ModelGateway:
         remaining_steps: int,
     ) -> dict[str, Any]:
         """Reflect on one executed step and decide continue/halt/replan."""
-        fallback = {
+        fallback: dict[str, Any] = {
             "decision": "continue",
             "summary": "本步骤已完成，继续执行后续步骤。",
             "next_steps": [],
@@ -602,28 +553,9 @@ class ModelGateway:
             "temperature": 0.2,
         }
 
-        timeout = self._settings.model_timeout_ms / 1000
-        headers = {
-            "Authorization": f"Bearer {self._settings.model_api_key}",
-            "Content-Type": "application/json",
-        }
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(
-                    f"{self._settings.model_base_url}/chat/completions",
-                    json=payload,
-                    headers=headers,
-                )
-        except httpx.HTTPError:
+        content = await self._chat_completion(payload)
+        if not content:
             return fallback
-        if response.status_code >= 400:
-            return fallback
-
-        data = response.json()
-        choices = data.get("choices", [])
-        if not choices:
-            return fallback
-        content = str(choices[0].get("message", {}).get("content", "")).strip()
         return self._normalize_github_issue_reply(content, fallback=fallback)
 
     async def parse_integration_config_text(self, text: str) -> dict[str, Any]:
@@ -718,8 +650,8 @@ class ModelGateway:
         if issue_resp.status_code >= 400:
             return empty
 
-        issue_data = issue_resp.json() if issue_resp.content else {}
-        comments_data = comments_resp.json() if comments_resp.status_code < 400 else []
+        issue_data = _safe_json(issue_resp) if issue_resp.content else {}
+        comments_data = _safe_json(comments_resp) if comments_resp.status_code < 400 else []
         title = ""
         body = ""
         if isinstance(issue_data, dict):
@@ -750,7 +682,6 @@ class ModelGateway:
             return self._github_actor_login
         token = self._settings.github_token.strip()
         if not token:
-            self._github_actor_login = ""
             return ""
         headers = {
             "Accept": "application/vnd.github+json",
@@ -761,14 +692,13 @@ class ModelGateway:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 response = await client.get("https://api.github.com/user", headers=headers)
         except httpx.HTTPError:
-            self._github_actor_login = ""
             return ""
         if response.status_code >= 400:
-            self._github_actor_login = ""
             return ""
-        data = response.json()
+        data = _safe_json(response)
         login = str(data.get("login", "")).strip() if isinstance(data, dict) else ""
-        self._github_actor_login = login
+        if login:
+            self._github_actor_login = login
         return login
 
     def _build_github_issue_reply_fallback(
@@ -898,9 +828,9 @@ class ModelGateway:
         confidence_raw = parsed.get("confidence", 0.85)
         try:
             confidence = float(confidence_raw)
-        except TypeError, ValueError:
+        except TypeError, ValueError, OverflowError:
             confidence = 0.85
-        confidence = max(0.0, min(1.0, confidence))
+        confidence = max(0.0, min(1.0, confidence)) if math.isfinite(confidence) else 0.0
 
         return {
             "source": source,
@@ -943,43 +873,9 @@ class ModelGateway:
             "temperature": 0.0,
         }
 
-        timeout = self._settings.model_timeout_ms / 1000
-        headers = {
-            "Authorization": f"Bearer {self._settings.model_api_key}",
-            "Content-Type": "application/json",
-        }
-
-        self._logger.debug("llm_route_request_start", model=self._settings.model_router)
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(
-                    f"{self._settings.model_base_url}/chat/completions",
-                    json=payload,
-                    headers=headers,
-                )
-        except httpx.HTTPError as e:
-            self._logger.error("llm_route_request_error", error=str(e))
-            return None
-
-        if response.status_code >= 400:
-            self._logger.error(
-                "llm_route_request_failed",
-                status_code=response.status_code,
-                text=response.text[:200],
-            )
-            return None
-
-        data = response.json()
-        choices = data.get("choices", [])
-        if not choices:
-            self._logger.warning("llm_route_response_empty_choices")
-            return None
-
-        content = str(choices[0].get("message", {}).get("content", "")).strip()
-        self._logger.debug("llm_route_response", content=content)
+        content = await self._chat_completion(payload)
         if not content:
             return None
-
         return self._parse_router_response(content, narrowed_candidates)
 
     def _build_router_prompt(
@@ -1024,9 +920,11 @@ class ModelGateway:
             reason = str(parsed.get("reason", "model_router"))
             try:
                 confidence = float(confidence_raw)
-            except TypeError, ValueError:
+            except TypeError, ValueError, OverflowError:
                 confidence = 0.0
 
+            if not math.isfinite(confidence):
+                confidence = 0.0
             if target == "NEW" or target in candidate_ids:
                 return RouteDecision(
                     target=target,
@@ -1049,23 +947,15 @@ class ModelGateway:
 
     def _parse_json_object(self, content: str) -> dict[str, Any] | None:
         """提取并解析响应中的 JSON 对象。"""
-        try:
-            direct = json.loads(content)
-            if isinstance(direct, dict):
-                return direct
-        except json.JSONDecodeError:
-            pass
-
-        match = re.search(r"\{.*\}", content, flags=re.DOTALL)
-        if match is None:
-            return None
-
-        try:
-            parsed = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            return None
-
-        return parsed if isinstance(parsed, dict) else None
+        decoder = json.JSONDecoder()
+        for match in re.finditer("{", content):
+            try:
+                parsed, _ = decoder.raw_decode(content, match.start())
+            except ValueError, RecursionError:
+                continue
+            if isinstance(parsed, dict):
+                return parsed
+        return None
 
     def _select_candidates_for_model(
         self,
@@ -1388,7 +1278,13 @@ class ModelGateway:
             connector = str(item.get("connector", "")).strip().lower()
             action_type = str(item.get("action_type", "")).strip()
             payload_raw = item.get("payload", {})
-            payload = payload_raw if isinstance(payload_raw, dict) else {}
+            if (
+                not isinstance(payload_raw, dict)
+                or not isinstance(item.get("connector"), str)
+                or not isinstance(item.get("action_type"), str)
+            ):
+                continue
+            payload = payload_raw
             verification_raw = item.get("verification", {})
             verification = verification_raw if isinstance(verification_raw, dict) else {}
             retryable = bool(item.get("retryable", True))
@@ -1407,30 +1303,45 @@ class ModelGateway:
             )
         return normalized
 
+    async def _chat_completion(self, payload: dict[str, Any]) -> str | None:
+        url = self._settings.model_base_url.rstrip("/") + "/chat/completions"
+        headers = {"Authorization": f"Bearer {self._settings.model_api_key}"}
+        models = dict.fromkeys([payload["model"], self._settings.model_fallback.strip()])
+        async with httpx.AsyncClient(timeout=self._settings.model_timeout_ms / 1000) as client:
+            for model in models:
+                if not model:
+                    continue
+                for attempt in range(self._settings.model_max_retries + 1):
+                    if attempt:
+                        await asyncio.sleep(min(0.1 * 2 ** min(attempt - 1, 4), 1.0))
+                    try:
+                        response = await client.post(
+                            url, headers=headers, json={**payload, "model": model}
+                        )
+                    except httpx.HTTPError:
+                        continue
+                    if response.status_code == 429 or response.status_code >= 500:
+                        continue
+                    if not response.is_success:
+                        break
+                    data = _safe_json(response)
+                    choices = data.get("choices") if isinstance(data, dict) else None
+                    if (
+                        not isinstance(choices, list)
+                        or not choices
+                        or not isinstance(choices[0], dict)
+                    ):
+                        break
+                    message = choices[0].get("message")
+                    content = message.get("content") if isinstance(message, dict) else None
+                    if isinstance(content, str) and content.strip():
+                        return content.strip()
+                    break
+        return None
+
     async def _call_json_completion(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         """调用模型并尝试解析 JSON。"""
-        timeout = self._settings.model_timeout_ms / 1000
-        headers = {
-            "Authorization": f"Bearer {self._settings.model_api_key}",
-            "Content-Type": "application/json",
-        }
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(
-                    f"{self._settings.model_base_url}/chat/completions",
-                    json=payload,
-                    headers=headers,
-                )
-        except httpx.HTTPError:
-            return None
-        if response.status_code >= 400:
-            return None
-
-        data = response.json()
-        choices = data.get("choices", [])
-        if not choices:
-            return None
-        content = str(choices[0].get("message", {}).get("content", "")).strip()
+        content = await self._chat_completion(payload)
         if not content:
             return None
         parsed = self._parse_json_object(content)

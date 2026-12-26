@@ -24,8 +24,11 @@ class ConflictService:
             return None
 
         resource_keys = [effect.resource_key for effect in current_effects]
+        irreversible_plans = select(PlanEffect.plan_id).where(
+            PlanEffect.reversibility == Reversibility.IRREVERSIBLE
+        )
         stmt = (
-            select(PlanEffect)
+            select(PlanEffect, PlanEffect.plan_id.in_(irreversible_plans))
             .join(ActionPlan, PlanEffect.plan_id == ActionPlan.plan_id)
             .where(
                 PlanEffect.resource_key.in_(resource_keys),
@@ -39,16 +42,20 @@ class ConflictService:
                     ]
                 ),
             )
+            .order_by(PlanEffect.plan_id.in_(irreversible_plans).desc())
             .limit(1)
         )
-        conflict_effect = (await session.execute(stmt)).scalars().first()
-        if conflict_effect is None:
+        conflict_row = (await session.execute(stmt)).first()
+        if conflict_row is None:
             return None
 
-        current_reversibility = current_effects[0].reversibility
+        conflict_effect, other_irreversible = conflict_row
+        irreversible = other_irreversible or any(
+            effect.reversibility == Reversibility.IRREVERSIBLE for effect in current_effects
+        )
         resolution = (
             ConflictResolution.ESCALATE.value
-            if current_reversibility == Reversibility.IRREVERSIBLE.value
+            if irreversible
             else ConflictResolution.SERIALIZE.value
         )
 
@@ -62,5 +69,7 @@ class ConflictService:
         session.add(conflict)
         if resolution == ConflictResolution.ESCALATE.value:
             plan.state = PlanState.CONFLICTED.value
+            plan.execution_status = "pending_confirmation"
+            plan.requires_confirmation = True
         await session.flush()
         return conflict

@@ -42,7 +42,7 @@ class ChatConnector:
             return ExecutionResult(success=False, reversible=True, detail="outbound_disabled")
 
         return ExecutionResult(
-            success=True, reversible=True, detail=f"chat:{action_type}", data=payload
+            success=False, reversible=True, detail=f"not_implemented:{action_type}"
         )
 
     async def health(self) -> ConnectorHealth:

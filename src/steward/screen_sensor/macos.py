@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import subprocess
-
-from steward.screen_sensor.base import BaseScreenSensor, FrontmostWindow
+from steward.screen_sensor.base import BaseScreenSensor, FrontmostWindow, run_sensor_command
 
 
 class MacScreenSensor(BaseScreenSensor):
@@ -42,11 +40,8 @@ class MacScreenSensor(BaseScreenSensor):
         end tell
         return frontApp & "||" & windowTitle
         """
-        result = subprocess.run(
+        result = run_sensor_command(
             ["osascript", "-e", script],
-            check=False,
-            capture_output=True,
-            text=True,
         )
         if result.returncode != 0:
             message = result.stderr.strip() or "osascript_failed"

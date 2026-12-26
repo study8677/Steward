@@ -6,7 +6,7 @@ import os
 import webbrowser
 from typing import Any
 
-import requests
+import httpx
 
 try:
     import rumps
@@ -71,7 +71,7 @@ class StewardMenuBarApp:
     def _refresh_snapshot(self) -> None:
         """拉取快照并刷新菜单。"""
         try:
-            response = requests.get(f"{self._base_url}/api/v1/dashboard/snapshot", timeout=4)
+            response = httpx.get(f"{self._base_url}/api/v1/dashboard/snapshot", timeout=4)
             response.raise_for_status()
             snapshot = response.json()
             if not self._last_fetch_ok:
@@ -151,7 +151,7 @@ class StewardMenuBarApp:
             return
 
         try:
-            response = requests.post(
+            response = httpx.post(
                 f"{self._base_url}/api/v1/plans/{plan_id}/{action}",
                 timeout=4,
             )

@@ -45,8 +45,13 @@ class MCPConnector:
         if response.status_code >= 400:
             return []
 
-        data = response.json()
-        events = data.get("events", [])
+        try:
+            data = response.json()
+        except ValueError:
+            return []
+        events = data.get("events") if isinstance(data, dict) else None
+        if not isinstance(events, list):
+            return []
         return [item for item in events if isinstance(item, dict)]
 
     async def execute(self, action: dict[str, object]) -> ExecutionResult:
@@ -79,7 +84,14 @@ class MCPConnector:
                 detail=f"mcp_http_{response.status_code}",
             )
 
-        result_payload = response.json() if response.content else {}
+        try:
+            result_payload = response.json()
+        except ValueError:
+            result_payload = None
+        if not isinstance(result_payload, dict) or not isinstance(
+            result_payload.get("success"), bool
+        ):
+            return ExecutionResult(False, False, "invalid_mcp_response")
         return ExecutionResult(
             success=bool(result_payload.get("success", True)),
             reversible=bool(result_payload.get("reversible", True)),
@@ -106,7 +118,7 @@ class MCPConnector:
 
         if response.status_code >= 400:
             return ConnectorHealth(
-                healthy=False, code=f"http_{response.status_code}", message=response.text
+                healthy=False, code=f"http_{response.status_code}", message="MCP request failed"
             )
         return ConnectorHealth(healthy=True)
 

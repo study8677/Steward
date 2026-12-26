@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from steward.domain.enums import SourceType
@@ -46,7 +47,11 @@ def normalize_webhook_payload(
     actor = str(payload.get("actor") or payload.get("from") or payload.get("sender") or channel)
 
     confidence_raw = payload.get("confidence", 0.82)
-    confidence = float(confidence_raw) if isinstance(confidence_raw, (int, float, str)) else 0.82
+    if isinstance(confidence_raw, bool) or not isinstance(confidence_raw, (int, float, str)):
+        raise ValueError("invalid_confidence")
+    confidence = float(confidence_raw)
+    if not math.isfinite(confidence):
+        raise ValueError("invalid_confidence")
 
     entities_raw = payload.get("entities", [])
     entities = (

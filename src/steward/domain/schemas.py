@@ -138,7 +138,7 @@ class BriefSettingsResponse(BaseModel):
 class BriefSettingsUpdateRequest(BaseModel):
     """更新简报偏好配置请求。"""
 
-    frequency_hours: int | None = Field(default=None, ge=1, le=24)
+    frequency_hours: int | None = Field(default=None, ge=1, le=24, strict=True)
     content_level: BriefContentLevel | None = None
 
 

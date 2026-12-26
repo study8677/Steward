@@ -35,8 +35,6 @@ class RecorderAgent:
         actions_taken: list[str] | None = None,
     ) -> None:
         """Context Space 关闭时触发——沉淀事件摘要到日志和项目记忆。"""
-        today = datetime.now(UTC).strftime("%Y%m%d")
-
         # 1) 写入当日日志
         action_text = ""
         if actions_taken:
@@ -48,7 +46,7 @@ class RecorderAgent:
             f"**实体**: {', '.join(entities)}\n\n"
             f"**摘要**: {summary}{action_text}"
         )
-        self._memory.write_journal(journal_content, date=today)
+        self._memory.write_journal(journal_content)
 
         # 2) 自动检测是否与已知项目相关，写入项目记忆
         project_name = self._detect_project(space_focus, entities)
@@ -100,9 +98,8 @@ class RecorderAgent:
         entities: list[str],
     ) -> None:
         """重要事件处理完成时触发——短条目写入日志。"""
-        today = datetime.now(UTC).strftime("%Y%m%d")
         content = f"**{source}**: {summary} (实体: {', '.join(entities[:5])})"
-        self._memory.write_journal(content, date=today)
+        self._memory.write_journal(content)
 
     # ── 实体识别（轻量级关键词方式） ──────────────────
 

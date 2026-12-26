@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from pathlib import Path
+import asyncio
 
 from steward.connectors.base import ConnectorHealth, ExecutionResult
+from steward.services.memory_manager import MemoryManager
 
 
 class ManualConnector:
@@ -13,8 +13,10 @@ class ManualConnector:
 
     name = "manual"
 
-    def __init__(self, brain_dir: str = "~/.steward_brain") -> None:
-        self._brain_dir = Path(brain_dir).expanduser().resolve()
+    def __init__(
+        self, brain_dir: str = "~/.steward_brain", timezone: str = "Asia/Shanghai"
+    ) -> None:
+        self._memory = MemoryManager(brain_dir, timezone)
 
     async def capabilities(self) -> list[str]:
         """返回支持能力。"""
@@ -46,19 +48,7 @@ class ManualConnector:
         if not summary:
             return ExecutionResult(success=False, reversible=True, detail="summary_required")
 
-        today = datetime.now(UTC).strftime("%Y%m%d")
-        timestamp = datetime.now(UTC).strftime("%H:%M:%S")
-        journal_path = self._brain_dir / "journal" / f"{today}.md"
-        journal_path.parent.mkdir(parents=True, exist_ok=True)
-        content = f"\n### {timestamp}\n\n{summary}\n"
-        if journal_path.exists():
-            journal_path.write_text(
-                journal_path.read_text(encoding="utf-8") + content,
-                encoding="utf-8",
-            )
-        else:
-            journal_path.write_text(f"# Journal {today}\n{content}", encoding="utf-8")
-
+        journal_path = await asyncio.to_thread(self._memory.write_journal, summary)
         return ExecutionResult(
             success=True,
             reversible=True,

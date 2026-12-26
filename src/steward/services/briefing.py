@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
@@ -44,16 +43,23 @@ class BriefingService:
         conflict_stmt = select(ConflictCase).where(ConflictCase.status == "open")
         conflict_items = list((await session.execute(conflict_stmt)).scalars().all())
 
-        # 逐条生成总结（串行调用，避免触发 API 频率限制）
+        # 门禁通过不表示执行已经完成。只以 worker 持久化的终态作为完成依据。
+        completed = [row for row in auto_rows if row.DecisionLog.state_to == PlanState.SUCCEEDED]
+        failures = [row for row in auto_rows if row.DecisionLog.state_to == PlanState.FAILED]
+
         auto_summaries = await self._summarize_rows(
-            auto_rows,
+            completed,
             default_outcome="succeeded",
             max_items=limits["auto"],
             content_level=level,
         )
 
         # 需确认/需干预区总结
-        confirm_brief_rows = list(confirm_rows) + list(brief_rows)
+        confirm_brief_rows = failures + [
+            row
+            for row in [*confirm_rows, *brief_rows]
+            if row.ActionPlan and row.ActionPlan.execution_status == "pending_confirmation"
+        ]
         confirm_summaries = await self._summarize_rows(
             confirm_brief_rows,
             default_outcome="pending",
@@ -127,6 +133,19 @@ class BriefingService:
             if len(summaries) >= max_items:
                 break
 
+            plan, task = row.ActionPlan, row.TaskCandidate
+            if plan and plan.execution_status == "pending_confirmation":
+                pending = await self._model_gateway.summarize_pending_plan(
+                    plan_id=plan_id,
+                    intent=task.intent if task else "未知任务",
+                    risk_level=task.risk_level if task else "未知",
+                    priority=task.priority if task else "未知",
+                    reversibility=plan.reversibility,
+                    steps=plan.steps,
+                )
+                summaries.append(f"待确认 · {pending}")
+                continue
+
             summary = await self._model_gateway.summarize_executed_plan(
                 plan_id=plan_id,
                 intent=row.TaskCandidate.intent if row.TaskCandidate else "未知任务",
@@ -136,9 +155,6 @@ class BriefingService:
                 content_level=content_level,
             )
             summaries.append(summary)
-            # 串行请求之间加间隔，避免触发 API 频率限制。
-            if self._model_gateway.is_model_configured():
-                await asyncio.sleep(1.0)
 
         return summaries
 

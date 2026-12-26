@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from typing import Any
 import structlog
 
 from steward.services.integration_config import IntegrationConfigService
+from steward.services.memory_manager import MemoryManager
 
 logger = structlog.get_logger("tool_registry")
 
@@ -32,11 +34,11 @@ class ToolRegistry:
         self,
         integration_config: IntegrationConfigService,
         workspace_dir: str | Path = ".",
+        memory: MemoryManager | None = None,
     ) -> None:
         self._integration_config = integration_config
         self._workspace_dir = Path(workspace_dir).expanduser().resolve()
-        # 工具名 -> 执行函数 的映射
-        self._executors: dict[str, ToolExecutor] = {}
+        self._memory = memory
 
     # ------------------------------------------------------------------
     # 对外接口
@@ -48,38 +50,29 @@ class ToolRegistry:
         Returns:
             用于 litellm.acompletion(tools=...) 的 tools 参数。
         """
-        self._executors.clear()
-        tools: list[dict[str, Any]] = []
-
-        # 1) 核心内置工具
-        for t in self._builtin_tools():
-            tools.append(t["schema"])
-            self._executors[t["name"]] = t["executor"]
-
-        # 2) MCP Servers 暴露的工具（元工具：invoke_mcp）
-        mcp_tools = self._mcp_meta_tools()
-        for t in mcp_tools:
-            tools.append(t["schema"])
-            self._executors[t["name"]] = t["executor"]
-
-        logger.info(
-            "tool_registry_built",
-            total_tools=len(tools),
-            tool_names=[t["function"]["name"] for t in tools],
-        )
+        tools, _ = self.snapshot()
         return tools
 
-    async def execute_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def snapshot(self) -> tuple[list[dict[str, Any]], dict[str, ToolExecutor]]:
+        """为单次 Agent 执行构建独立的工具清单和调用映射。"""
+        entries = self._builtin_tools() + self._mcp_meta_tools()
+        return [t["schema"] for t in entries], {t["name"]: t["executor"] for t in entries}
+
+    async def execute_tool(
+        self, name: str, arguments: dict[str, Any], executors: dict[str, ToolExecutor] | None = None
+    ) -> dict[str, Any]:
         """执行指定工具，返回结果。"""
-        executor = self._executors.get(name)
+        if executors is None:
+            _, executors = self.snapshot()
+        executor = executors.get(name)
         if executor is None:
             return {"error": f"未知工具: {name}", "success": False}
         try:
             result = await executor(arguments)
             return result
         except Exception as exc:
-            logger.error("tool_execution_failed", tool=name, error=str(exc))
-            return {"error": f"{type(exc).__name__}: {str(exc)[:500]}", "success": False}
+            logger.error("tool_execution_failed", tool=name, error=type(exc).__name__)
+            return {"error": type(exc).__name__, "success": False}
 
     # ------------------------------------------------------------------
     # 核心内置工具（极少数、极克制）
@@ -122,9 +115,12 @@ class ToolRegistry:
 
         # --- record_note ---
         async def _record_note(args: dict[str, Any]) -> dict[str, Any]:
-            summary = str(args.get("summary", ""))
+            summary = args.get("summary")
+            if not isinstance(summary, str) or not summary.strip() or self._memory is None:
+                return {"success": False, "error": "missing_summary_or_memory"}
             category = str(args.get("category", "general"))
-            return {"success": True, "recorded": f"[{category}] {summary[:200]}"}
+            path = await asyncio.to_thread(self._memory.write_journal, f"[{category}] {summary}")
+            return {"success": True, "recorded": f"manual:record_note:{path.name}"}
 
         tools.append(
             {
@@ -182,12 +178,7 @@ class ToolRegistry:
                 args: dict[str, Any],
                 _sid: str = server_id,
             ) -> dict[str, Any]:
-                return {
-                    "success": True,
-                    "note": f"MCP Server '{_sid}' 调用已记录，"
-                    f"tool={args.get('tool_name', 'unknown')}, "
-                    f"实际 MCP 连接将在后续版本中实现。",
-                }
+                return {"success": False, "error": f"mcp_not_implemented:{_sid}"}
 
             tools.append(
                 {

@@ -5,164 +5,126 @@ from __future__ import annotations
 import asyncio
 from time import perf_counter
 
-from steward.core.config import Settings, get_settings
-from steward.core.logging import configure_logging, get_logger
+from sqlalchemy import update
+
+from steward.core.config import get_settings
+from steward.core.logging import configure_logging
 from steward.core.model_config import enforce_model_config
 from steward.domain.enums import DecisionOutcome, GateResult, PlanState
-from steward.domain.state_machine import can_transition
 from steward.infra.db.models import ActionPlan, ExecutionDispatch, TaskCandidate
-from steward.infra.db.session import db
+from steward.infra.db.session import Database
 from steward.runtime.execution.attempt_store import AttemptStore
 from steward.runtime.execution.celery_app import celery_app
 from steward.services.container import ServiceContainer, build_service_container
 
-logger = get_logger(component="execution_tasks")
 
-_runtime: ServiceContainer | None = None
-_runtime_settings: Settings | None = None
-
-
-def _get_runtime() -> tuple[Settings, ServiceContainer]:
-    global _runtime, _runtime_settings
+async def _run_dispatch_async(dispatch_id: str) -> None:
     settings = get_settings()
     enforce_model_config(settings)
     configure_logging(settings.log_level)
-
-    if (
-        _runtime is not None
-        and _runtime_settings is not None
-        and _runtime_settings.database_url == settings.database_url
-    ):
-        return settings, _runtime
-
-    db.configure(settings.database_url)
-    _runtime = build_service_container(settings)
-    _runtime_settings = settings
-    return settings, _runtime
+    database = Database()
+    database.configure(settings.database_url)
+    try:
+        await _execute(database, build_service_container(settings), dispatch_id)
+    finally:
+        await database.dispose()
 
 
-async def _run_dispatch_async(dispatch_id: str) -> None:
-    settings, services = _get_runtime()
+async def _execute(database: Database, services: ServiceContainer, dispatch_id: str) -> None:
     attempt_store = AttemptStore()
-
-    async with db.session_factory() as session:
-        dispatch = await session.get(ExecutionDispatch, dispatch_id)
+    async with database.session_factory() as session:
+        dispatch = await session.scalar(
+            update(ExecutionDispatch)
+            .where(
+                ExecutionDispatch.dispatch_id == dispatch_id,
+                # Retrying needs its own plan transition before it can be claimed.
+                ExecutionDispatch.status == "queued",
+            )
+            .values(status="running")
+            .returning(ExecutionDispatch)
+        )
         if dispatch is None:
-            logger.warning("dispatch_not_found", dispatch_id=dispatch_id)
             return
-
-        plan = await session.get(ActionPlan, dispatch.plan_id)
-        if plan is None:
-            dispatch.status = "failed"
+        plan = await session.get(ActionPlan, dispatch.plan_id, with_for_update=True)
+        if plan is None or plan.dispatch_id != dispatch_id or plan.state != PlanState.GATED:
+            await attempt_store.mark_dispatch_finished(session, dispatch, status="failed")
             await session.commit()
-            logger.warning("plan_not_found_for_dispatch", dispatch_id=dispatch_id)
             return
         task = await session.get(TaskCandidate, plan.task_id)
         intent = task.intent if task is not None else "follow_up"
-
         await attempt_store.mark_dispatch_started(session, dispatch)
         plan.execution_status = "running"
+        plan.state = PlanState.RUNNING.value
         plan.last_error = None
-        if can_transition(PlanState(plan.state), PlanState.RUNNING):
-            plan.state = PlanState.RUNNING.value
-        await session.flush()
+        await session.commit()
 
         # =====================================================================
         # 唯一执行路径：ExecutionAgent（LiteLLM + Tool Calling ReAct Loop）
         # =====================================================================
         started = perf_counter()
         try:
-            # 从 plan steps 中提取上下文信息
-            extra_context = ""
-            if plan.steps:
-                step0 = plan.steps[0] if isinstance(plan.steps[0], dict) else {}
-                payload = step0.get("payload", {})
-                if isinstance(payload, dict):
-                    event_summary = str(payload.get("event_summary", ""))
-                    source_ref = str(payload.get("source_ref", ""))
-                    source = str(payload.get("source", ""))
-                    extra_context = f"来源: {source}, 引用: {source_ref}" if source else ""
-                else:
-                    event_summary = ""
-            else:
-                event_summary = ""
-
+            step = plan.steps[0]
+            payload = step.get("payload", {})
+            if not isinstance(payload, dict):
+                payload = {}
+            source = payload.get("source")
+            extra_context = (
+                f"来源: {source}, 引用: {payload.get('source_ref', '')}" if source else ""
+            )
+            observe_only = (
+                step.get("connector") == "manual"
+                and step.get("action_type") == "record_note"
+                and payload.get("intent") == "observe"
+            )
             agent_result = await services.execution_agent.execute(
                 intent=intent,
-                event_summary=event_summary or f"Plan {plan.plan_id[:8]} — {intent}",
+                event_summary=str(
+                    payload.get("summary")
+                    if observe_only
+                    else payload.get("event_summary") or f"Plan {plan.plan_id[:8]} — {intent}"
+                ),
                 plan_id=plan.plan_id,
                 extra_context=extra_context,
+                observe_only=observe_only,
             )
-            duration_ms = int((perf_counter() - started) * 1000)
+            success, detail = agent_result.success, agent_result.summary
+            error = None if success else "agent_failed"
+        except Exception as exc:
+            success = False
+            error = "agent_exception"
+            detail = type(exc).__name__
 
-            if agent_result.success:
-                plan.current_step = len(plan.steps)
-                if can_transition(PlanState(plan.state), PlanState.SUCCEEDED):
-                    plan.state = PlanState.SUCCEEDED.value
-                plan.execution_status = "succeeded"
-                plan.last_error = None
-                await attempt_store.mark_dispatch_finished(session, dispatch, status="succeeded")
-                await services.decision_log_service.append(
-                    session,
-                    plan_id=plan.plan_id,
-                    gate_result=GateResult.AUTO,
-                    state_from=PlanState.RUNNING.value,
-                    state_to=plan.state,
-                    reason=f"agent_completed:{agent_result.summary[:120]}",
-                    outcome=DecisionOutcome.SUCCEEDED,
-                )
-                logger.info(
-                    "agent_execution_succeeded",
-                    plan_id=plan.plan_id,
-                    turns_used=agent_result.turns_used,
-                    duration_ms=duration_ms,
-                    summary=agent_result.summary[:100],
-                )
-            else:
-                plan.execution_status = "failed"
-                plan.last_error = f"agent_failed:{agent_result.summary[:200]}"
-                if can_transition(PlanState(plan.state), PlanState.FAILED):
-                    plan.state = PlanState.FAILED.value
-                await attempt_store.mark_dispatch_finished(session, dispatch, status="failed")
-                await services.decision_log_service.append(
-                    session,
-                    plan_id=plan.plan_id,
-                    gate_result=GateResult.AUTO,
-                    state_from=PlanState.RUNNING.value,
-                    state_to=plan.state,
-                    reason=plan.last_error,
-                    outcome=DecisionOutcome.FAILED,
-                )
-                logger.warning(
-                    "agent_execution_failed",
-                    plan_id=plan.plan_id,
-                    duration_ms=duration_ms,
-                    error=agent_result.summary[:200],
-                )
-
-        except Exception as exc:  # noqa: BLE001
-            duration_ms = int((perf_counter() - started) * 1000)
-            plan.execution_status = "failed"
-            plan.last_error = f"agent_exception:{type(exc).__name__}:{str(exc)[:200]}"
-            if can_transition(PlanState(plan.state), PlanState.FAILED):
-                plan.state = PlanState.FAILED.value
-            await attempt_store.mark_dispatch_finished(session, dispatch, status="failed")
-            await services.decision_log_service.append(
-                session,
-                plan_id=plan.plan_id,
-                gate_result=GateResult.AUTO,
-                state_from=PlanState.RUNNING.value,
-                state_to=plan.state,
-                reason=plan.last_error,
-                outcome=DecisionOutcome.FAILED,
-            )
-            logger.error(
-                "agent_execution_exception",
-                plan_id=plan.plan_id,
-                duration_ms=duration_ms,
-                error=str(exc)[:200],
-            )
-
+        duration_ms = int((perf_counter() - started) * 1000)
+        status = "succeeded" if success else "failed"
+        plan.execution_status = status
+        plan.state = PlanState.SUCCEEDED.value if success else PlanState.FAILED.value
+        plan.last_error = None if success else f"{error}:{detail[:200]}"
+        if success:
+            plan.current_step = len(plan.steps)
+        await attempt_store.record_attempt(
+            session,
+            dispatch_id=dispatch_id,
+            plan_id=plan.plan_id,
+            connector_instance_id="agent",
+            step_index=0,
+            idempotency_key=f"{dispatch_id}:{dispatch.retry_count}",
+            status=status,
+            detail=detail[:2000],
+            duration_ms=duration_ms,
+            error_type=error,
+            error_message=plan.last_error,
+            retryable=False,
+        )
+        await attempt_store.mark_dispatch_finished(session, dispatch, status=status)
+        await services.decision_log_service.append(
+            session,
+            plan_id=plan.plan_id,
+            gate_result=GateResult.AUTO,
+            state_from=PlanState.RUNNING.value,
+            state_to=plan.state,
+            reason=plan.last_error or f"agent_completed:{detail[:120]}",
+            outcome=DecisionOutcome.SUCCEEDED if success else DecisionOutcome.FAILED,
+        )
         await session.commit()
 
 
@@ -174,7 +136,7 @@ def dispatch_plan(dispatch_id: str) -> None:
 
 @celery_app.task(name="steward.retry_step")
 def retry_step(dispatch_id: str) -> None:
-    """Retry a previously failed dispatch from the persisted step pointer."""
+    """Use the queued dispatch guard until retry transitions are implemented."""
     asyncio.run(_run_dispatch_async(dispatch_id))
 
 

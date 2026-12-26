@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from steward.core.logging import get_logger
-from steward.infra.db.models import ActionPlan, ExecutionDispatch
+from steward.domain.enums import PlanState
+from steward.infra.db.models import ActionPlan, DecisionLog, ExecutionDispatch
 from steward.runtime.execution.celery_app import celery_app
 
 logger = get_logger(component="execution_dispatcher")
@@ -44,24 +48,48 @@ class ExecutionDispatcher:
         plan.execution_status = "queued"
         await session.flush()
 
-        # Delay the task slightly so the enclosing DB transaction can commit first.
-        try:
-            celery_app.send_task(
-                "steward.dispatch_plan",
-                args=[dispatch.dispatch_id],
-                countdown=1,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.error(
-                "execution_dispatch_enqueue_failed",
-                dispatch_id=dispatch.dispatch_id,
-                error=str(exc),
-            )
-            dispatch.status = "failed"
-            plan.execution_status = "failed"
-            plan.last_error = f"dispatch_enqueue_failed:{type(exc).__name__}"
-            await session.flush()
-            return ExecutionDispatchResult(dispatch_id=dispatch.dispatch_id, status="failed")
+        session.info.setdefault("pending_dispatches", []).append((plan, dispatch))
+        return ExecutionDispatchResult(dispatch.dispatch_id, "queued")
 
-        logger.info("execution_dispatched", plan_id=plan.plan_id, dispatch_id=dispatch.dispatch_id)
-        return ExecutionDispatchResult(dispatch_id=dispatch.dispatch_id, status="queued")
+
+async def commit_and_publish(session: AsyncSession) -> None:
+    """提交事件及关联计划后才允许 worker 读取，失败时只更新尚未开始的任务。"""
+    pending = session.info.pop("pending_dispatches", [])
+    await session.commit()
+    for plan, dispatch in pending:
+        # 回滚会移除新增对象，但 session.info 会跨事务保留。
+        if dispatch not in session:
+            continue
+        try:
+            await asyncio.to_thread(
+                celery_app.send_task, "steward.dispatch_plan", args=[dispatch.dispatch_id]
+            )
+        except Exception as exc:
+            reason = f"dispatch_enqueue_failed:{type(exc).__name__}"
+            logger.error(
+                "execution_dispatch_enqueue_failed", dispatch_id=dispatch.dispatch_id, error=reason
+            )
+            claimed = await session.scalar(
+                update(ExecutionDispatch)
+                .where(
+                    ExecutionDispatch.dispatch_id == dispatch.dispatch_id,
+                    ExecutionDispatch.status == "queued",
+                )
+                .values(status="failed", finished_at=datetime.now(UTC))
+                .returning(ExecutionDispatch.dispatch_id)
+            )
+            if claimed:
+                plan.state = PlanState.FAILED.value
+                plan.execution_status = "failed"
+                plan.last_error = reason
+                session.add(
+                    DecisionLog(
+                        plan_id=plan.plan_id,
+                        gate_result="auto",
+                        state_from="GATED",
+                        state_to="FAILED",
+                        reason=reason,
+                        outcome="failed",
+                    )
+                )
+            await session.commit()

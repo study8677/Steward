@@ -8,7 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from steward.api.deps import get_services, get_session
 from steward.domain.enums import PlanState
 from steward.domain.schemas import PlanDecisionResponse
+from steward.runtime.execution.dispatcher import commit_and_publish
 from steward.services.container import ServiceContainer
+from steward.services.plan_control import PlanConflict
 
 router = APIRouter(prefix="/api/v1/plans", tags=["plans"])
 
@@ -22,10 +24,12 @@ async def confirm_plan(
     """确认计划并执行。"""
     try:
         plan = await services.plan_control_service.confirm(session, plan_id)
+    except PlanConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    await session.commit()
+    await commit_and_publish(session)
     return PlanDecisionResponse(
         plan_id=plan.plan_id,
         state=PlanState(plan.state),
@@ -43,10 +47,12 @@ async def reject_plan(
     """拒绝计划。"""
     try:
         plan = await services.plan_control_service.reject(session, plan_id)
+    except PlanConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    await session.commit()
+    await commit_and_publish(session)
     return PlanDecisionResponse(
         plan_id=plan.plan_id,
         state=PlanState(plan.state),

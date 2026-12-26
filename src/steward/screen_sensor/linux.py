@@ -5,11 +5,10 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import subprocess
 from pathlib import Path
 from typing import cast
 
-from steward.screen_sensor.base import BaseScreenSensor, FrontmostWindow
+from steward.screen_sensor.base import BaseScreenSensor, FrontmostWindow, run_sensor_command
 
 _WINDOW_ID_PATTERN: re.Pattern[str] = re.compile(r"0x[0-9a-fA-F]+")
 _QUOTED_VALUE_PATTERN: re.Pattern[str] = re.compile(r'"([^"]*)"')
@@ -58,11 +57,8 @@ class LinuxScreenSensor(BaseScreenSensor):
 
     def _read_with_xprop(self) -> FrontmostWindow:
         """通过 xprop 读取前台窗口。"""
-        active_result = subprocess.run(
+        active_result = run_sensor_command(
             ["xprop", "-root", "_NET_ACTIVE_WINDOW"],
-            check=False,
-            capture_output=True,
-            text=True,
         )
         if active_result.returncode != 0:
             message = active_result.stderr.strip() or "xprop_active_window_failed"
@@ -72,11 +68,8 @@ class LinuxScreenSensor(BaseScreenSensor):
             raise RuntimeError("active_window_unavailable")
         window_id = match.group(0)
 
-        detail_result = subprocess.run(
+        detail_result = run_sensor_command(
             ["xprop", "-id", window_id, "_NET_WM_NAME", "WM_NAME", "WM_CLASS"],
-            check=False,
-            capture_output=True,
-            text=True,
         )
         if detail_result.returncode != 0:
             message = detail_result.stderr.strip() or "xprop_window_detail_failed"
@@ -89,11 +82,8 @@ class LinuxScreenSensor(BaseScreenSensor):
 
     def _read_with_xdotool(self) -> FrontmostWindow:
         """通过 xdotool 读取前台窗口。"""
-        window_result = subprocess.run(
+        window_result = run_sensor_command(
             ["xdotool", "getactivewindow"],
-            check=False,
-            capture_output=True,
-            text=True,
         )
         if window_result.returncode != 0:
             message = window_result.stderr.strip() or "xdotool_active_window_failed"
@@ -102,22 +92,16 @@ class LinuxScreenSensor(BaseScreenSensor):
         if not window_id:
             raise RuntimeError("active_window_unavailable")
 
-        title_result = subprocess.run(
+        title_result = run_sensor_command(
             ["xdotool", "getwindowname", window_id],
-            check=False,
-            capture_output=True,
-            text=True,
         )
         if title_result.returncode != 0:
             message = title_result.stderr.strip() or "xdotool_window_name_failed"
             raise RuntimeError(message)
         title = title_result.stdout.strip()
 
-        class_result = subprocess.run(
+        class_result = run_sensor_command(
             ["xdotool", "getwindowclassname", window_id],
-            check=False,
-            capture_output=True,
-            text=True,
         )
         app_name = class_result.stdout.strip() if class_result.returncode == 0 else ""
         if not app_name:
@@ -129,11 +113,8 @@ class LinuxScreenSensor(BaseScreenSensor):
 
     def _resolve_process_name(self, window_id: str) -> str:
         """通过窗口 pid 回退获取进程名。"""
-        pid_result = subprocess.run(
+        pid_result = run_sensor_command(
             ["xdotool", "getwindowpid", window_id],
-            check=False,
-            capture_output=True,
-            text=True,
         )
         if pid_result.returncode != 0:
             return ""
@@ -141,11 +122,8 @@ class LinuxScreenSensor(BaseScreenSensor):
         if not pid:
             return ""
 
-        process_result = subprocess.run(
+        process_result = run_sensor_command(
             ["ps", "-p", pid, "-o", "comm="],
-            check=False,
-            capture_output=True,
-            text=True,
         )
         if process_result.returncode != 0:
             return ""

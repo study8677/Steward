@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
 
-from steward.screen_sensor.base import BaseScreenSensor, FrontmostWindow
+from steward.screen_sensor.base import BaseScreenSensor, FrontmostWindow, run_sensor_command
 
 WINDOW_INFO_SCRIPT = r"""
 Add-Type @"
@@ -71,7 +70,7 @@ class WindowsScreenSensor(BaseScreenSensor):
     def _read_frontmost_window(self) -> FrontmostWindow:
         """读取当前前台应用与窗口标题。"""
         executable = self._resolve_powershell()
-        result = subprocess.run(
+        result = run_sensor_command(
             [
                 executable,
                 "-NoProfile",
@@ -80,9 +79,6 @@ class WindowsScreenSensor(BaseScreenSensor):
                 "-Command",
                 WINDOW_INFO_SCRIPT,
             ],
-            check=False,
-            capture_output=True,
-            text=True,
         )
         if result.returncode != 0:
             message = result.stderr.strip() or "powershell_failed"

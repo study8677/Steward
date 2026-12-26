@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import email as email_lib
 import email.header
@@ -24,7 +25,10 @@ def _decode_header(raw: str | None) -> str:
     decoded_parts: list[str] = []
     for part, charset in parts:
         if isinstance(part, bytes):
-            decoded_parts.append(part.decode(charset or "utf-8", errors="replace"))
+            try:
+                decoded_parts.append(part.decode(charset or "utf-8", errors="replace"))
+            except LookupError:
+                decoded_parts.append(part.decode("utf-8", errors="replace"))
         else:
             decoded_parts.append(str(part))
     return " ".join(decoded_parts)
@@ -62,12 +66,16 @@ class EmailConnector:
         if not self._imap_host or not self._imap_user or not self._imap_password:
             return []
 
+        return await asyncio.to_thread(self._pull)
+
+    def _pull(self) -> list[dict[str, object]]:
         events: list[dict[str, object]] = []
         conn: imaplib.IMAP4_SSL | None = None
 
         try:
             ctx = ssl.create_default_context()
-            conn = imaplib.IMAP4_SSL(self._imap_host, self._imap_port, ssl_context=ctx)
+            conn = imaplib.IMAP4_SSL(self._imap_host, self._imap_port, ssl_context=ctx, timeout=10)
+            conn.sock.settimeout(10)
             conn.login(self._imap_user, self._imap_password)
             conn.select("INBOX", readonly=True)
 
@@ -108,7 +116,7 @@ class EmailConnector:
                 )
 
         except (imaplib.IMAP4.error, OSError, ssl.SSLError) as exc:
-            logger.warning("imap_pull_failed", error=str(exc))
+            logger.warning("imap_pull_failed", error=type(exc).__name__)
         finally:
             if conn:
                 with contextlib.suppress(Exception):
@@ -126,12 +134,11 @@ class EmailConnector:
         if action_type not in {"create_draft", "send_email", "tag_thread"}:
             return ExecutionResult(success=False, reversible=True, detail="unsupported_action")
 
-        # 保留真实发送开关，默认仅写草稿式动作，避免误发。
         if action_type == "send_email" and not self._outbound_enabled:
             return ExecutionResult(success=False, reversible=True, detail="outbound_disabled")
 
         return ExecutionResult(
-            success=True, reversible=True, detail=f"email:{action_type}", data=payload
+            success=False, reversible=True, detail=f"not_implemented:{action_type}"
         )
 
     async def health(self) -> ConnectorHealth:
@@ -141,12 +148,20 @@ class EmailConnector:
                 healthy=False, code="imap_not_configured", message="IMAP 配置缺失"
             )
 
+        return await asyncio.to_thread(self._health)
+
+    def _health(self) -> ConnectorHealth:
+        conn = None
         try:
             ctx = ssl.create_default_context()
-            conn = imaplib.IMAP4_SSL(self._imap_host, self._imap_port, ssl_context=ctx)
+            conn = imaplib.IMAP4_SSL(self._imap_host, self._imap_port, ssl_context=ctx, timeout=10)
+            conn.sock.settimeout(10)
             conn.login(self._imap_user, self._imap_password)
-            conn.logout()
         except (imaplib.IMAP4.error, OSError, ssl.SSLError) as exc:
-            return ConnectorHealth(healthy=False, code="imap_error", message=str(exc))
+            return ConnectorHealth(healthy=False, code="imap_error", message=type(exc).__name__)
+        finally:
+            if conn:
+                with contextlib.suppress(Exception):
+                    conn.logout()
 
         return ConnectorHealth(healthy=True)

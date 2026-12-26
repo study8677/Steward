@@ -6,10 +6,11 @@ import json
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from steward.core.config import Settings
-from steward.domain.schemas import BriefSettingsResponse
+from steward.core.storage import atomic_write, load_object, synchronized
+from steward.domain.schemas import BriefContentLevel, BriefSettingsResponse
 
 
 class BriefPreferenceService:
@@ -23,19 +24,7 @@ class BriefPreferenceService:
 
     def load_runtime_overrides(self) -> None:
         """从本地持久化文件加载简报偏好。"""
-        if not self._runtime_path.exists():
-            self._normalize_settings()
-            return
-
-        try:
-            payload = json.loads(self._runtime_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError, OSError:
-            self._normalize_settings()
-            return
-        if not isinstance(payload, dict):
-            self._normalize_settings()
-            return
-
+        payload = load_object(self._runtime_path)
         self._apply_from_payload(payload)
         self._normalize_settings()
 
@@ -44,9 +33,10 @@ class BriefPreferenceService:
         self._normalize_settings()
         return BriefSettingsResponse(
             frequency_hours=int(self._settings.brief_window_hours),
-            content_level=str(self._settings.brief_content_level),
+            content_level=cast(BriefContentLevel, self._settings.brief_content_level),
         )
 
+    @synchronized
     def update_settings(
         self,
         *,
@@ -54,7 +44,7 @@ class BriefPreferenceService:
         content_level: str | None = None,
     ) -> BriefSettingsResponse:
         """更新简报偏好并持久化。"""
-        if frequency_hours is not None:
+        if frequency_hours is not None and not isinstance(frequency_hours, bool):
             self._settings.brief_window_hours = max(1, min(24, int(frequency_hours)))
 
         if content_level is not None:
@@ -69,7 +59,7 @@ class BriefPreferenceService:
     def _apply_from_payload(self, payload: dict[str, Any]) -> None:
         """应用存储文件中的字段。"""
         frequency_raw = payload.get("frequency_hours")
-        if isinstance(frequency_raw, int):
+        if isinstance(frequency_raw, int) and not isinstance(frequency_raw, bool):
             self._settings.brief_window_hours = frequency_raw
         elif isinstance(frequency_raw, str):
             with suppress(ValueError):
@@ -95,7 +85,4 @@ class BriefPreferenceService:
             "frequency_hours": int(self._settings.brief_window_hours),
             "content_level": str(self._settings.brief_content_level),
         }
-        self._runtime_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        atomic_write(self._runtime_path, json.dumps(payload, ensure_ascii=False, indent=2))
