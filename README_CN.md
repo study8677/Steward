@@ -244,3 +244,11 @@ make format  # 代码格式化
 ## 📄 License
 
 [MIT](./LICENSE)
+
+Steward 自动发现仓库内的 `skills/*/SKILL.md`。如需加载外部技能，请显式将 `CODEX_HOME` 指向包含 `skills` 子目录的位置。
+
+### Webhook 鉴权
+
+服务默认拒绝未配置密钥的 Webhook。通用渠道优先使用各自的 `STEWARD_<渠道>_WEBHOOK_SECRET`，自定义渠道优先使用配置的 webhook_secret。缺省时和 MCP、`/api/v1/events/webhook` 一样，使用 `STEWARD_WEBHOOK_SHARED_SECRET`。客户端通过 `x-steward-webhook-token` 发送对应值。屏幕传感器的 `STEWARD_SCREEN_WEBHOOK_TOKEN` 应与服务端密钥相同。
+
+Gmail 需要 Bearer 令牌，配置 topic 后必须发送匹配的 `x-goog-topic`。Google Calendar 需要 `x-goog-channel-token`。仅限本地测试，可在 `STEWARD_ENV=dev` 时显式设置 `STEWARD_ALLOW_INSECURE_DEV_WEBHOOKS=true`，豁免上述渠道缺省密钥的校验。已配置密钥、topic、频道白名单以及 Slack、GitHub 官方签名始终校验。手动录入和管理接口面向受信任的本机用户，请仅对外转发所需 Webhook 路径。

@@ -16,6 +16,8 @@ htmlcov/
 .env
 config/model.yaml
 config/integrations.runtime.json
+config/brief.runtime.json
+config/*.runtime.json.corrupt.*
 
 # 本地数据库与日志
 *.db

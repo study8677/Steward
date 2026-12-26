@@ -78,6 +78,7 @@ ignore_missing_imports = true
 disable_error_code = ["import-untyped"]
 
 [tool.ruff]
+extend-exclude = ["third_party"]
 target-version = "py314"
 line-length = 100
 src = ["src", "tests", "scripts"]

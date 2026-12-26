@@ -155,12 +155,12 @@ Steward 当前默认采用项目级独立虚拟环境 `.venv`，避免污染系�
 - 日历：`POST /api/v1/webhooks/calendar`
 - 屏幕传感器：`POST /api/v1/webhooks/screen`
 - MCP 桥接：`POST /api/v1/webhooks/mcp/{server}`
-- 可选安全头：`x-steward-webhook-token`（当环境变量配置了对应 secret 时必填）。
+- 请求头 `x-steward-webhook-token` 必须匹配渠道密钥或共享密钥。仅在开发环境显式开启 `STEWARD_ALLOW_INSECURE_DEV_WEBHOOKS` 才允许缺省密钥。
 
 9. 真实 Provider 适配器（签名/字段校验 + 反压）：
 - Slack：`POST /api/v1/webhooks/providers/slack`（`X-Slack-Request-Timestamp` + `X-Slack-Signature`）。
 - GitHub：`POST /api/v1/webhooks/providers/github`（`X-Hub-Signature-256` + `X-GitHub-Event` + `X-GitHub-Delivery`）。
-- Gmail（Pub/Sub push）：`POST /api/v1/webhooks/providers/gmail`（`Authorization: Bearer <token>` 可选强校验）。
+- Gmail（Pub/Sub push）：`POST /api/v1/webhooks/providers/gmail`（默认校验 `Authorization: Bearer <token>`，配置 topic 后还需匹配 `x-goog-topic`）。
 - Google Calendar：`POST /api/v1/webhooks/providers/google-calendar`（`X-Goog-Channel-Token` 校验）。
 - 反压策略：Provider 维度并发上限、速率窗口、dedup TTL（由 `STEWARD_WEBHOOK_BACKPRESSURE_*` 配置）。
 

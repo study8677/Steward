@@ -131,7 +131,13 @@ make run
 - Runtime persistence: `config/integrations.runtime.json` (`config`, `custom_providers`, `mcp_servers`, `skills`).
 - Compatibility note: `/api/v1/skills` remains as a compatibility facade, backed by the same integration state.
 
+Steward discovers repository skills in `skills/*/SKILL.md`. To include a separate installation, set `CODEX_HOME` to the directory containing its `skills` folder.
+
 ### Security Notes (Secrets)
+
+- Generic and custom webhooks require `x-steward-webhook-token`. Channel secrets take precedence over `STEWARD_WEBHOOK_SHARED_SECRET`. The legacy `/api/v1/events/webhook` and MCP callbacks use the shared secret.
+- Gmail requires a Bearer token and a matching `x-goog-topic` when a topic is configured. Calendar requires `x-goog-channel-token`.
+- For local testing only, `STEWARD_ENV=dev` and `STEWARD_ALLOW_INSECURE_DEV_WEBHOOKS=true` allow missing secrets on these routes. Configured secrets and official GitHub and Slack signatures remain mandatory. Only expose the necessary webhook routes outside your trusted local environment.
 
 - Do not commit `.env` or real tokens/secrets.
 - Keep only placeholders in `.env.example`.

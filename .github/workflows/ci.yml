@@ -1,0 +1,19 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      COVERAGE_FILE: /tmp/steward.coverage
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv python install 3.14
+      - run: uv sync --frozen --extra dev --python 3.14
+      - run: uv run --frozen --extra dev ruff check .
+      - run: uv run --frozen --extra dev ruff format --check .
+      - run: uv run --frozen --extra dev mypy src tests
+      - run: uv run --frozen --extra dev python scripts/check_module_comments.py
+      - run: uv run --frozen --extra dev --with pytest-cov==7.1.0 python -m pytest -q -p no:cacheprovider -W error --cov=steward --cov-report=term --cov-fail-under=85

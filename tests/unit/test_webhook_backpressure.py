@@ -19,7 +19,7 @@ async def test_backpressure_inflight_limit() -> None:
     assert not second.accepted
     assert second.reason == "inflight_limited"
 
-    await service.release("slack")
+    await service.release("slack", "a")
     third = await service.admit("slack", "c")
     assert third.accepted
 

@@ -15,6 +15,7 @@ def test_email_webhook_ingest(client: TestClient) -> None:
     """邮件 webhook 应进入统一事件链路。"""
     response = client.post(
         "/api/v1/webhooks/email",
+        headers={"x-steward-webhook-token": "email-secret"},
         json={
             "subject": "Re: Sprint review",
             "thread_id": "mail:thread:1",
