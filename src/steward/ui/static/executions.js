@@ -11,6 +11,7 @@ const i18n = {
     metric_failed: "失败",
     list_title: "执行记录",
     no_records: "暂无执行记录",
+    refresh_failed: "加载执行记录失败",
     loading: "加载中...",
     status_queued: "排队中",
     status_running: "执行中",
@@ -59,6 +60,7 @@ const i18n = {
     metric_failed: "Failed",
     list_title: "Execution Records",
     no_records: "No execution records.",
+    refresh_failed: "Failed to load executions",
     loading: "Loading...",
     status_queued: "Queued",
     status_running: "Running",
@@ -370,6 +372,7 @@ function renderExecutions(items) {
   const list = Array.isArray(items) ? items : [];
   listCountEl.textContent = String(list.length);
   renderMetrics(list);
+  emptyTextEl.textContent = t("no_records");
 
   if (!list.length) {
     emptyTextEl.classList.remove("hidden");
@@ -394,8 +397,9 @@ async function refreshAll() {
     renderExecutions(payload?.items || []);
     lastUpdatedEl.textContent = `${t("last_updated")} ${fmtNow()}`;
   } catch (error) {
+    listCountEl.textContent = "0";
     emptyTextEl.classList.remove("hidden");
-    emptyTextEl.textContent = `${t("no_records")} (${error instanceof Error ? error.message : "error"})`;
+    emptyTextEl.textContent = `${t("refresh_failed")} (${error instanceof Error ? error.message : "error"})`;
     executionListEl.innerHTML = "";
     renderMetrics([]);
   } finally {
