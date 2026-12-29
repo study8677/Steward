@@ -41,6 +41,8 @@ const i18n = {
     mcp_unconfigured: "待配置",
     btn_enable: "启用",
     btn_disable: "停用",
+    enable_failed: "启用失败，状态未变更。",
+    disable_failed: "停用失败，状态未变更。",
     btn_configure: "配置",
     btn_collapse: "收起配置",
     save_config: "保存配置",
@@ -94,6 +96,8 @@ const i18n = {
     mcp_unconfigured: "Needs Config",
     btn_enable: "Enable",
     btn_disable: "Disable",
+    enable_failed: "Failed to enable. State unchanged.",
+    disable_failed: "Failed to disable. State unchanged.",
     btn_configure: "Configure",
     btn_collapse: "Collapse",
     save_config: "Save Config",
@@ -342,6 +346,7 @@ function renderCapabilityCard(item) {
           <button type="button" class="btn btn-sm btn-secondary cap-toggle-btn" data-kind="mcp" data-id="${encodeURIComponent(item.id)}" data-enabled="${item.enabled ? "1" : "0"}">${escapeHtml(toggleLabel)}</button>
           <button type="button" class="btn btn-sm btn-primary cap-config-btn">${escapeHtml(t("btn_configure"))}</button>
         </div>
+        <p class="status-msg cap-toggle-result" role="status" aria-live="polite"></p>
         <div class="cap-config hidden">
           <form class="cap-config-form" data-kind="mcp" data-id="${encodeURIComponent(item.id)}">
             <div class="form-grid">
@@ -387,6 +392,7 @@ function renderCapabilityCard(item) {
         <button type="button" class="btn btn-sm btn-secondary cap-toggle-btn" data-kind="skill" data-id="${encodeURIComponent(item.id)}" data-enabled="${item.enabled ? "1" : "0"}">${escapeHtml(toggleLabel)}</button>
         <button type="button" class="btn btn-sm btn-primary cap-config-btn">${escapeHtml(t("btn_configure"))}</button>
       </div>
+      <p class="status-msg cap-toggle-result" role="status" aria-live="polite"></p>
       <div class="cap-config hidden">
         <form class="cap-config-form" data-kind="skill" data-id="${encodeURIComponent(item.id)}">
           <div class="form-grid">
@@ -532,6 +538,12 @@ capabilityGridEl.addEventListener("click", async (event) => {
   const enabled = toggleButton.dataset.enabled === "1";
   const action = enabled ? "disable" : "enable";
   const endpointKind = kind === "mcp" ? "mcp" : "skills";
+  const card = toggleButton.closest(".cap-card");
+  const resultEl = card?.querySelector(".cap-toggle-result");
+
+  if (resultEl instanceof HTMLElement) {
+    resultEl.textContent = "";
+  }
 
   toggleButton.disabled = true;
   try {
@@ -542,7 +554,14 @@ capabilityGridEl.addEventListener("click", async (event) => {
     if (!response.ok) {
       throw new Error("toggle_failed");
     }
+    if (resultEl instanceof HTMLElement) {
+      resultEl.textContent = "";
+    }
     await refreshState();
+  } catch (_) {
+    if (resultEl instanceof HTMLElement) {
+      resultEl.textContent = t(action === "enable" ? "enable_failed" : "disable_failed");
+    }
   } finally {
     toggleButton.disabled = false;
   }
