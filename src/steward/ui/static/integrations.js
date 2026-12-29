@@ -628,10 +628,11 @@ capabilityGridEl.addEventListener("submit", async (event) => {
   const payload = {};
   const submittedFields = {};
   new FormData(form).forEach((value, key) => {
-    submittedFields[key] = String(value ?? "");
-    const trimmed = String(value || "").trim();
+    const raw = String(value ?? "");
+    const trimmed = raw.trim();
     if (trimmed) {
       payload[key] = trimmed;
+      submittedFields[key] = raw;
     }
   });
 

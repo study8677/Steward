@@ -282,3 +282,39 @@ test("preserves edits made while a save request is pending instead of overwritin
     description: "Desc A [saved]",
   });
 });
+
+test("clearing an existing description while saving another field preserves the blank description draft", async () => {
+  const { getEl, context } = setupIntegrations();
+  await new Promise(setImmediate);
+
+  const grid = getEl("capability-grid");
+  const editField = (kind, id, name, value) => {
+    const form = { dataset: { kind, id: encodeURIComponent(id) } };
+    grid.dispatch("input", {
+      target: { name, value, closest: (sel) => (sel === ".cap-config-form" ? form : null) },
+    });
+  };
+
+  editField("skill", "alpha", "display_name", "Updated Alpha");
+  editField("skill", "alpha", "description", "");
+
+  const fakeForm = Object.assign(new context.HTMLFormElement(), {
+    classList: { contains: (c) => c === "cap-config-form" },
+    dataset: { kind: "skill", id: encodeURIComponent("alpha") },
+    parentElement: { querySelector: () => null },
+    _values: {
+      display_name: "Updated Alpha",
+      source: "local",
+      description: "",
+    },
+  });
+
+  grid.dispatch("submit", { target: fakeForm });
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.deepEqual(extractInputValues(grid.innerHTML, "skill", "alpha"), {
+    display_name: "Updated Alpha",
+    source: "local",
+    description: "",
+  });
+});
