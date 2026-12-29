@@ -70,7 +70,7 @@
               placeholder="e.g. 启用 github mcp 和 playwright mcp, 启用 gh-fix-ci skill" required />
             <button type="submit" class="btn btn-secondary btn-sm" id="integration-apply-btn">应用</button>
           </form>
-          <p id="integration-result" class="status-msg" role="status" aria-live="polite">等待配置</p>
+          <p id="integration-result" class="status-msg" role="status" aria-live="polite" data-status-key="waiting_config">等待配置</p>
         </article>
 
         <details class="workbench-panel custom-panel" id="custom-mcp-panel">
@@ -109,7 +109,7 @@
               <button type="submit" class="btn btn-primary" id="custom-provider-submit-btn">保存 MCP 配置</button>
             </div>
           </form>
-          <p id="custom-provider-result" class="status-msg" role="status" aria-live="polite">等待操作</p>
+          <p id="custom-provider-result" class="status-msg" role="status" aria-live="polite" data-status-key="waiting_action">等待操作</p>
         </details>
       </div>
     </section>
