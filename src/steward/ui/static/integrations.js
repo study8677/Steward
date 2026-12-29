@@ -179,6 +179,31 @@ const metricMcpValueEl = document.getElementById("metric-mcp-value");
 const metricSkillValueEl = document.getElementById("metric-skill-value");
 const metricPendingValueEl = document.getElementById("metric-pending-value");
 
+function setFormStatus(el, key) {
+  if (!el) {
+    return;
+  }
+  if (el.dataset) {
+    el.dataset.statusKey = key;
+  }
+  el.textContent = t(key);
+}
+
+function syncFormStatusI18n(el, defaultKey) {
+  if (!el) {
+    return;
+  }
+  const key = el.dataset && el.dataset.statusKey;
+  if (key) {
+    el.textContent = t(key);
+    return;
+  }
+  const text = String(el.textContent || "").trim();
+  if (!text || text === i18n.zh[defaultKey] || text === i18n.en[defaultKey]) {
+    setFormStatus(el, defaultKey);
+  }
+}
+
 function applyI18n() {
   document.documentElement.lang = currentLang === "zh" ? "zh-CN" : "en";
 
@@ -210,12 +235,8 @@ function applyI18n() {
   metricPendingTitleEl.textContent = t("metric_pending");
 
   lastUpdatedEl.textContent = `${t("last_updated")} --`;
-  if (!customProviderResultEl.textContent.trim()) {
-    customProviderResultEl.textContent = t("waiting_action");
-  }
-  if (!nlIntegrationResultEl.textContent.trim()) {
-    nlIntegrationResultEl.textContent = t("waiting_config");
-  }
+  syncFormStatusI18n(customProviderResultEl, "waiting_action");
+  syncFormStatusI18n(nlIntegrationResultEl, "waiting_config");
 }
 
 async function fetchApi(path) {
@@ -456,7 +477,7 @@ customProviderFormEl.addEventListener("submit", async (event) => {
     payload.command = entry;
   }
 
-  customProviderResultEl.textContent = t("loading");
+  setFormStatus(customProviderResultEl, "loading");
   customProviderSubmitBtn.disabled = true;
   try {
     const response = await fetch(`/api/v1/integrations/mcp/${encodeURIComponent(server)}/configure`, {
@@ -467,11 +488,11 @@ customProviderFormEl.addEventListener("submit", async (event) => {
     if (!response.ok) {
       throw new Error("configure_failed");
     }
-    customProviderResultEl.textContent = t("configured");
+    setFormStatus(customProviderResultEl, "configured");
     customProviderFormEl.reset();
     await refreshState();
   } catch (_) {
-    customProviderResultEl.textContent = t("configure_failed");
+    setFormStatus(customProviderResultEl, "configure_failed");
   } finally {
     customProviderSubmitBtn.disabled = false;
   }
@@ -484,7 +505,7 @@ nlIntegrationFormEl.addEventListener("submit", async (event) => {
     return;
   }
 
-  nlIntegrationResultEl.textContent = t("loading");
+  setFormStatus(nlIntegrationResultEl, "loading");
   try {
     const response = await fetch("/api/v1/integrations/nl", {
       method: "POST",
@@ -494,10 +515,10 @@ nlIntegrationFormEl.addEventListener("submit", async (event) => {
     if (!response.ok) {
       throw new Error("apply_failed");
     }
-    nlIntegrationResultEl.textContent = t("applied");
+    setFormStatus(nlIntegrationResultEl, "applied");
     await refreshState();
   } catch (_) {
-    nlIntegrationResultEl.textContent = t("apply_failed");
+    setFormStatus(nlIntegrationResultEl, "apply_failed");
   }
 });
 
