@@ -127,8 +127,8 @@ function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
-function fmtNow() {
-  return new Date().toLocaleTimeString(currentLang === "zh" ? "zh-CN" : "en-US", { hour12: false });
+function fmtTime(date) {
+  return date.toLocaleTimeString(currentLang === "zh" ? "zh-CN" : "en-US", { hour12: false });
 }
 
 const state = {
@@ -137,6 +137,8 @@ const state = {
   onlyEnabled: false,
   onlyNeedsConfig: false,
   capabilities: [],
+  lastUpdatedAt: null,
+  lastUpdatedFailed: false,
 };
 
 const pageTitleEl = document.getElementById("integrations-page-title");
@@ -209,7 +211,7 @@ function applyI18n() {
   metricSkillTitleEl.textContent = t("metric_skill");
   metricPendingTitleEl.textContent = t("metric_pending");
 
-  lastUpdatedEl.textContent = `${t("last_updated")} --`;
+  renderLastUpdated();
   if (!customProviderResultEl.textContent.trim()) {
     customProviderResultEl.textContent = t("waiting_action");
   }
@@ -420,17 +422,30 @@ function updateActiveTabUi() {
   });
 }
 
+function renderLastUpdated() {
+  // Show the time of the last successful refresh, never the time it was rendered.
+  // An error state keeps showing "--", as before, until a refresh succeeds.
+  if (state.lastUpdatedAt === null || state.lastUpdatedFailed) {
+    lastUpdatedEl.textContent = `${t("last_updated")} --`;
+    return;
+  }
+  lastUpdatedEl.textContent = `${t("last_updated")} ${fmtTime(state.lastUpdatedAt)}`;
+}
+
 async function refreshState() {
   try {
     const snapshot = await fetchApi("/api/v1/integrations");
     state.capabilities = mapCapabilities(snapshot);
+    state.lastUpdatedAt = new Date();
+    state.lastUpdatedFailed = false;
     updateMetrics(state.capabilities);
     renderCapabilities();
     updateActiveTabUi();
-    lastUpdatedEl.textContent = `${t("last_updated")} ${fmtNow()}`;
+    renderLastUpdated();
   } catch (_) {
     capabilityGridEl.innerHTML = `<p class="muted text-sm">${escapeHtml(t("no_connectors"))}</p>`;
-    lastUpdatedEl.textContent = `${t("last_updated")} --`;
+    state.lastUpdatedFailed = true;
+    renderLastUpdated();
   }
 }
 
@@ -631,7 +646,6 @@ langSwitchEl.addEventListener("change", (event) => {
   applyI18n();
   renderCapabilities();
   updateMetrics(state.capabilities);
-  lastUpdatedEl.textContent = `${t("last_updated")} ${fmtNow()}`;
 });
 
 applyI18n();
