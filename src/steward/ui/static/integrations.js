@@ -33,6 +33,7 @@ const i18n = {
     apply_failed: "应用失败",
     saved: "已保存",
     save_failed: "保存失败",
+    toggle_failed: "状态更新失败，请重试",
     mcp_enabled: "已启用",
     mcp_disabled: "未启用",
     skill_installed: "已安装",
@@ -86,6 +87,7 @@ const i18n = {
     apply_failed: "Failed to apply.",
     saved: "Saved.",
     save_failed: "Failed to save.",
+    toggle_failed: "Failed to update status. Please try again.",
     mcp_enabled: "Enabled",
     mcp_disabled: "Disabled",
     skill_installed: "Installed",
@@ -342,6 +344,7 @@ function renderCapabilityCard(item) {
           <button type="button" class="btn btn-sm btn-secondary cap-toggle-btn" data-kind="mcp" data-id="${encodeURIComponent(item.id)}" data-enabled="${item.enabled ? "1" : "0"}">${escapeHtml(toggleLabel)}</button>
           <button type="button" class="btn btn-sm btn-primary cap-config-btn">${escapeHtml(t("btn_configure"))}</button>
         </div>
+        <p class="cap-toggle-feedback hidden" role="alert"></p>
         <div class="cap-config hidden">
           <form class="cap-config-form" data-kind="mcp" data-id="${encodeURIComponent(item.id)}">
             <div class="form-grid">
@@ -387,6 +390,7 @@ function renderCapabilityCard(item) {
         <button type="button" class="btn btn-sm btn-secondary cap-toggle-btn" data-kind="skill" data-id="${encodeURIComponent(item.id)}" data-enabled="${item.enabled ? "1" : "0"}">${escapeHtml(toggleLabel)}</button>
         <button type="button" class="btn btn-sm btn-primary cap-config-btn">${escapeHtml(t("btn_configure"))}</button>
       </div>
+      <p class="cap-toggle-feedback hidden" role="alert"></p>
       <div class="cap-config hidden">
         <form class="cap-config-form" data-kind="skill" data-id="${encodeURIComponent(item.id)}">
           <div class="form-grid">
@@ -533,6 +537,13 @@ capabilityGridEl.addEventListener("click", async (event) => {
   const action = enabled ? "disable" : "enable";
   const endpointKind = kind === "mcp" ? "mcp" : "skills";
 
+  const card = toggleButton.closest(".cap-card");
+  const feedbackEl = card ? card.querySelector(".cap-toggle-feedback") : null;
+  if (feedbackEl) {
+    feedbackEl.textContent = "";
+    feedbackEl.classList.add("hidden");
+  }
+
   toggleButton.disabled = true;
   try {
     const response = await fetch(
@@ -543,6 +554,11 @@ capabilityGridEl.addEventListener("click", async (event) => {
       throw new Error("toggle_failed");
     }
     await refreshState();
+  } catch {
+    if (feedbackEl) {
+      feedbackEl.textContent = t("toggle_failed");
+      feedbackEl.classList.remove("hidden");
+    }
   } finally {
     toggleButton.disabled = false;
   }
