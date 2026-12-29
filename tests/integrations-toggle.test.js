@@ -88,7 +88,7 @@ async function setup() {
         return nextToggleResponse;
       }
       refreshCount += 1;
-      return { ok: true, json: async () => ({ mcp: [], skills: [] }) };
+      return { ok: true, json: async () => ({ mcp_servers: [{ server: "github" }], skills: [] }) };
     },
   });
   context.HTMLElement = Object.getPrototypeOf(toggleBtn).constructor;
@@ -98,11 +98,21 @@ async function setup() {
 
   const grid = getEl("capability-grid");
   const clickHandler = grid.getListener("click");
+  let currentFeedbackEl = feedbackEl;
+  grid.querySelector = () => currentFeedbackEl;
 
   return {
     toggleBtn,
     feedbackEl,
     getRefreshCount: () => refreshCount,
+    grid,
+    switchLanguage(lang) {
+      getEl("lang-switch").getListener("change")({ target: { value: lang } });
+    },
+    replaceCard() {
+      currentFeedbackEl = makeEl("p", ["cap-toggle-feedback", "hidden"]);
+      return currentFeedbackEl;
+    },
     async click(response) {
       nextToggleResponse = response;
       await clickHandler({ target: toggleBtn });
@@ -134,4 +144,22 @@ test("shows feedback on HTTP 500, network error, and clears on successful retry"
   assert.equal(feedbackEl.classList.contains("hidden"), true);
   assert.equal(feedbackEl.textContent, "");
   assert.equal(getRefreshCount(), initialRefreshes + 1);
+});
+
+test("delayed failure reaches the re-rendered card and survives later renders", async () => {
+  const { grid, click, switchLanguage, replaceCard } = await setup();
+
+  let reject;
+  const pending = click(new Promise((_, r) => { reject = r; }));
+
+  switchLanguage("zh");
+  const newFeedbackEl = replaceCard();
+  reject(new Error("network down"));
+  await pending;
+
+  assert.equal(newFeedbackEl.classList.contains("hidden"), false);
+  assert.ok(newFeedbackEl.textContent);
+
+  switchLanguage("en");
+  assert.match(grid.innerHTML, /role="alert">Failed to update status/);
 });

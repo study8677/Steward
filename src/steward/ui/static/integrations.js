@@ -139,6 +139,7 @@ const state = {
   onlyEnabled: false,
   onlyNeedsConfig: false,
   capabilities: [],
+  toggleErrors: new Set(),
 };
 
 const pageTitleEl = document.getElementById("integrations-page-title");
@@ -321,6 +322,8 @@ function renderCapabilityCard(item) {
   const description = escapeHtml(item.description || "-");
   const meta1 = escapeHtml(item.meta1 || "");
   const meta2 = escapeHtml(item.meta2 || "");
+  const failed = state.toggleErrors.has(key);
+  const feedback = `<p class="cap-toggle-feedback${failed ? "" : " hidden"}" role="alert">${failed ? escapeHtml(t("toggle_failed")) : ""}</p>`;
 
   if (item.kind === "mcp") {
     const raw = item.raw || {};
@@ -344,7 +347,7 @@ function renderCapabilityCard(item) {
           <button type="button" class="btn btn-sm btn-secondary cap-toggle-btn" data-kind="mcp" data-id="${encodeURIComponent(item.id)}" data-enabled="${item.enabled ? "1" : "0"}">${escapeHtml(toggleLabel)}</button>
           <button type="button" class="btn btn-sm btn-primary cap-config-btn">${escapeHtml(t("btn_configure"))}</button>
         </div>
-        <p class="cap-toggle-feedback hidden" role="alert"></p>
+        ${feedback}
         <div class="cap-config hidden">
           <form class="cap-config-form" data-kind="mcp" data-id="${encodeURIComponent(item.id)}">
             <div class="form-grid">
@@ -390,7 +393,7 @@ function renderCapabilityCard(item) {
         <button type="button" class="btn btn-sm btn-secondary cap-toggle-btn" data-kind="skill" data-id="${encodeURIComponent(item.id)}" data-enabled="${item.enabled ? "1" : "0"}">${escapeHtml(toggleLabel)}</button>
         <button type="button" class="btn btn-sm btn-primary cap-config-btn">${escapeHtml(t("btn_configure"))}</button>
       </div>
-      <p class="cap-toggle-feedback hidden" role="alert"></p>
+      ${feedback}
       <div class="cap-config hidden">
         <form class="cap-config-form" data-kind="skill" data-id="${encodeURIComponent(item.id)}">
           <div class="form-grid">
@@ -539,6 +542,8 @@ capabilityGridEl.addEventListener("click", async (event) => {
 
   const card = toggleButton.closest(".cap-card");
   const feedbackEl = card ? card.querySelector(".cap-toggle-feedback") : null;
+  const key = `${kind}:${id}`;
+  state.toggleErrors.delete(key);
   if (feedbackEl) {
     feedbackEl.textContent = "";
     feedbackEl.classList.add("hidden");
@@ -555,9 +560,13 @@ capabilityGridEl.addEventListener("click", async (event) => {
     }
     await refreshState();
   } catch {
-    if (feedbackEl) {
-      feedbackEl.textContent = t("toggle_failed");
-      feedbackEl.classList.remove("hidden");
+    state.toggleErrors.add(key);
+    const currentEl = capabilityGridEl.querySelector(
+      `.cap-card[data-kind="${kind}"][data-id="${encodedId}"] .cap-toggle-feedback`
+    );
+    if (currentEl) {
+      currentEl.textContent = t("toggle_failed");
+      currentEl.classList.remove("hidden");
     }
   } finally {
     toggleButton.disabled = false;
