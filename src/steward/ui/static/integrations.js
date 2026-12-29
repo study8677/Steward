@@ -468,7 +468,11 @@ customProviderFormEl.addEventListener("submit", async (event) => {
       throw new Error("configure_failed");
     }
     customProviderResultEl.textContent = t("configured");
-    customProviderFormEl.reset();
+    const currentForm = new FormData(customProviderFormEl);
+    // Compare raw form values, not the trimmed request payload, to retain newer edits.
+    if (Array.from(form).every(([name, value]) => currentForm.get(name) === value)) {
+      customProviderFormEl.reset();
+    }
     await refreshState();
   } catch (_) {
     customProviderResultEl.textContent = t("configure_failed");
