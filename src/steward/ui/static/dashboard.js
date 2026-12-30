@@ -278,13 +278,21 @@ document.addEventListener("keydown", (event) => {
 });
 
 function attachNotificationPermissionOnFirstIntent() {
-  if (!("Notification" in window) || Notification.permission !== "default") {
+  if (typeof window.Notification?.requestPermission !== "function" ||
+      window.Notification.permission !== "default") {
     return;
   }
 
+  let requested = false;
   const handler = async () => {
+    if (requested) return;
+    requested = true;
+    if (typeof window.Notification?.requestPermission !== "function" ||
+        window.Notification.permission !== "default") {
+      return;
+    }
     try {
-      await Notification.requestPermission();
+      await window.Notification.requestPermission();
     } catch (_) {
       // ignore
     }
