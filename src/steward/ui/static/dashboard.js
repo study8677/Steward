@@ -20,6 +20,7 @@ const i18n = {
     brief_content_level: "内容层级",
     brief_save: "保存",
     brief_saved: "简报设置已更新",
+    brief_unsaved: "简报设置有未保存的更改",
     brief_save_failed: "简报设置更新失败",
     brief_waiting: "等待设置",
     brief_load_failed: "简报加载失败",
@@ -80,6 +81,7 @@ const i18n = {
     brief_content_level: "Detail Level",
     brief_save: "Save",
     brief_saved: "Brief settings updated",
+    brief_unsaved: "Brief settings have unsaved changes",
     brief_save_failed: "Failed to update brief settings",
     brief_waiting: "Waiting for settings",
     brief_load_failed: "Failed to load brief",
@@ -193,6 +195,9 @@ let hasInitializedSnapshot = false;
 let lastPendingPlanIds = new Set();
 let lastConflictIds = new Set();
 let briefSettingsLoaded = false;
+const briefSettingsEdits = { frequency: 0, content: 0 };
+let briefSettingsConfirmedEdits = { ...briefSettingsEdits };
+let briefSettingsRequestId = 0;
 let refreshInFlight = false;
 let lastSnapshotTime = "--";
 let snapshotStale = false;
@@ -319,20 +324,36 @@ async function refreshBriefSettings(force = false) {
     return;
   }
 
+  const requestId = ++briefSettingsRequestId;
+  const confirmedEdits = { ...briefSettingsConfirmedEdits };
   try {
     const data = await fetchApi("/api/v1/briefs/settings");
-    briefFrequencyEl.value = String(data?.frequency_hours || "4");
-    briefContentLevelEl.value = data?.content_level || "medium";
-    briefSettingsStatusEl.textContent = t("brief_waiting");
+    if (requestId !== briefSettingsRequestId) return;
+    if (briefSettingsEdits.frequency === confirmedEdits.frequency) {
+      briefFrequencyEl.value = String(data?.frequency_hours || "4");
+    }
+    if (briefSettingsEdits.content === confirmedEdits.content) {
+      briefContentLevelEl.value = data?.content_level || "medium";
+    }
+    briefSettingsStatusEl.textContent = t(briefSettingsAreDirty() ? "brief_unsaved" : "brief_waiting");
     briefSettingsLoaded = true;
   } catch (_) {
-    briefSettingsStatusEl.textContent = t("brief_save_failed");
+    if (requestId === briefSettingsRequestId) {
+      briefSettingsStatusEl.textContent = t("brief_save_failed");
+    }
   }
+}
+
+function briefSettingsAreDirty() {
+  return briefSettingsEdits.frequency !== briefSettingsConfirmedEdits.frequency
+    || briefSettingsEdits.content !== briefSettingsConfirmedEdits.content;
 }
 
 async function saveBriefSettings() {
   const frequencyHours = Number(briefFrequencyEl.value || 4);
   const contentLevel = String(briefContentLevelEl.value || "medium");
+  const submittedEdits = { ...briefSettingsEdits };
+  ++briefSettingsRequestId;
   briefSettingsSaveBtn.disabled = true;
   briefSettingsStatusEl.textContent = t("loading");
 
@@ -350,9 +371,14 @@ async function saveBriefSettings() {
     }
 
     const data = await response.json();
-    briefFrequencyEl.value = String(data?.frequency_hours || frequencyHours);
-    briefContentLevelEl.value = String(data?.content_level || contentLevel);
-    briefSettingsStatusEl.textContent = t("brief_saved");
+    if (briefSettingsEdits.frequency === submittedEdits.frequency) {
+      briefFrequencyEl.value = String(data?.frequency_hours || frequencyHours);
+    }
+    if (briefSettingsEdits.content === submittedEdits.content) {
+      briefContentLevelEl.value = String(data?.content_level || contentLevel);
+    }
+    briefSettingsConfirmedEdits = submittedEdits;
+    briefSettingsStatusEl.textContent = t(briefSettingsAreDirty() ? "brief_unsaved" : "brief_saved");
     briefSettingsLoaded = true;
     await refreshAll();
   } catch (_) {
@@ -693,6 +719,12 @@ briefViewBtn.addEventListener("click", async () => {
 });
 eventFormEl.addEventListener("submit", submitEvent);
 briefSettingsSaveBtn.addEventListener("click", saveBriefSettings);
+for (const [field, element] of [["frequency", briefFrequencyEl], ["content", briefContentLevelEl]]) {
+  element.addEventListener("change", () => {
+    briefSettingsEdits[field] += 1;
+    briefSettingsStatusEl.textContent = t("brief_unsaved");
+  });
+}
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     refreshAll();
