@@ -21,6 +21,7 @@ const i18n = {
     brief_save: "保存",
     brief_saved: "简报设置已更新",
     brief_save_failed: "简报设置更新失败",
+    brief_settings_load_failed: "简报设置加载失败",
     brief_waiting: "等待设置",
     brief_load_failed: "简报加载失败",
     level_simple: "简单",
@@ -81,6 +82,7 @@ const i18n = {
     brief_save: "Save",
     brief_saved: "Brief settings updated",
     brief_save_failed: "Failed to update brief settings",
+    brief_settings_load_failed: "Failed to load brief settings",
     brief_waiting: "Waiting for settings",
     brief_load_failed: "Failed to load brief",
     level_simple: "Simple",
@@ -326,7 +328,7 @@ async function refreshBriefSettings(force = false) {
     briefSettingsStatusEl.textContent = t("brief_waiting");
     briefSettingsLoaded = true;
   } catch (_) {
-    briefSettingsStatusEl.textContent = t("brief_save_failed");
+    briefSettingsStatusEl.textContent = t("brief_settings_load_failed");
   }
 }
 
