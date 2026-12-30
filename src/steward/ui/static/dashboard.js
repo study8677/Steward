@@ -232,6 +232,9 @@ function applyI18n() {
   document.querySelector('#brief-content-level option[value="rich"]').textContent = t("level_rich");
 
   renderSnapshotTime();
+  if (lastKpiOverview !== null) {
+    renderKpis(lastKpiOverview);
+  }
   if (!eventResultEl.textContent.trim()) {
     eventResultEl.textContent = t("waiting_input");
   }
@@ -362,7 +365,10 @@ async function saveBriefSettings() {
   }
 }
 
+let lastKpiOverview = null;
+
 function renderKpis(overview) {
+  lastKpiOverview = overview && typeof overview === "object" ? { ...overview } : {};
   const entries = [
     [t("kpi_total"), overview?.plans_total ?? 0],
     [t("kpi_decisions"), overview?.decisions_total ?? 0],
