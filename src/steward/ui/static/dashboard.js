@@ -198,6 +198,13 @@ let lastSnapshotTime = "--";
 let snapshotStale = false;
 let briefRequestId = 0;
 
+let eventResultState = { key: "waiting_input", params: null };
+
+function setEventResult(key, params = null) {
+  eventResultState = { key, params };
+  eventResultEl.textContent = params ? t(key, params) : t(key);
+}
+
 function renderSnapshotTime() {
   const warning = snapshotStale ? ` · ${t("refresh_failed")}` : "";
   lastUpdatedEl.textContent = `${t("last_updated")} ${lastSnapshotTime}${warning}`;
@@ -232,8 +239,12 @@ function applyI18n() {
   document.querySelector('#brief-content-level option[value="rich"]').textContent = t("level_rich");
 
   renderSnapshotTime();
-  if (!eventResultEl.textContent.trim()) {
-    eventResultEl.textContent = t("waiting_input");
+  if (eventResultState) {
+    eventResultEl.textContent = eventResultState.params
+      ? t(eventResultState.key, eventResultState.params)
+      : t(eventResultState.key);
+  } else if (!eventResultEl.textContent.trim()) {
+    setEventResult("waiting_input");
   }
 }
 
@@ -578,7 +589,7 @@ async function submitEvent(event) {
   const prevText = eventSubmitBtn.textContent;
   eventSubmitBtn.textContent = t("event_submitting");
   eventSubmitBtn.disabled = true;
-  eventResultEl.textContent = t("loading");
+  setEventResult("loading");
 
   try {
     const response = await fetch("/api/v1/events/ingest-nl", {
@@ -591,17 +602,17 @@ async function submitEvent(event) {
     }
 
     const data = await response.json();
-    eventResultEl.textContent = t("event_submit_success", { id: data.plan_id });
+    setEventResult("event_submit_success", { id: data.plan_id });
     eventFormEl.reset();
     eventInputEl.style.height = "auto";
     await refreshAll();
   } catch (_) {
-    eventResultEl.textContent = t("event_submit_failed");
+    setEventResult("event_submit_failed");
   } finally {
     eventSubmitBtn.textContent = prevText;
     eventSubmitBtn.disabled = false;
     window.setTimeout(() => {
-      eventResultEl.textContent = t("waiting_input");
+      setEventResult("waiting_input");
     }, 3000);
   }
 }
