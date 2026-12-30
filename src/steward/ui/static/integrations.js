@@ -5,6 +5,7 @@ const i18n = {
     last_updated: "最后刷新：",
     back_dashboard: "返回 Dashboard",
     refresh: "刷新能力状态",
+    refresh_failed: "能力刷新失败，显示的信息可能不是最新状态，请重试。",
     quick_nl_title: "自然语言快速配置",
     quick_nl_hint: "示例：启用 github mcp 和 gh-fix-ci skill。",
     integration_placeholder: "e.g. 启用 github mcp 和 playwright mcp, 启用 gh-fix-ci skill",
@@ -58,6 +59,7 @@ const i18n = {
     last_updated: "Last updated:",
     back_dashboard: "Back to Dashboard",
     refresh: "Refresh",
+    refresh_failed: "Refresh failed. Displayed capabilities may be out of date; please retry.",
     quick_nl_title: "Quick NL Config",
     quick_nl_hint: "Example: enable github mcp and gh-fix-ci skill.",
     integration_placeholder: "e.g. enable github mcp and playwright mcp, enable gh-fix-ci skill",
@@ -137,6 +139,7 @@ const state = {
   onlyEnabled: false,
   onlyNeedsConfig: false,
   capabilities: [],
+  refreshFailed: false,
 };
 
 const pageTitleEl = document.getElementById("integrations-page-title");
@@ -404,9 +407,14 @@ function renderCapabilityCard(item) {
   `;
 }
 
+function renderCapabilityMessage(hasItems = false) {
+  emptyEl.textContent = t(state.refreshFailed ? "refresh_failed" : "no_filtered");
+  emptyEl.classList.toggle("hidden", hasItems && !state.refreshFailed);
+}
+
 function renderCapabilities() {
   const list = filteredCapabilities();
-  emptyEl.classList.toggle("hidden", list.length > 0);
+  renderCapabilityMessage(list.length > 0);
   if (!list.length) {
     capabilityGridEl.innerHTML = "";
     return;
@@ -424,12 +432,16 @@ async function refreshState() {
   try {
     const snapshot = await fetchApi("/api/v1/integrations");
     state.capabilities = mapCapabilities(snapshot);
+    state.refreshFailed = false;
     updateMetrics(state.capabilities);
     renderCapabilities();
     updateActiveTabUi();
     lastUpdatedEl.textContent = `${t("last_updated")} ${fmtNow()}`;
   } catch (_) {
-    capabilityGridEl.innerHTML = `<p class="muted text-sm">${escapeHtml(t("no_connectors"))}</p>`;
+    // Keep the last successful cards and metrics together, including form drafts.
+    // The error remains visible when filters rerender those cached capabilities.
+    state.refreshFailed = true;
+    renderCapabilityMessage();
     lastUpdatedEl.textContent = `${t("last_updated")} --`;
   }
 }
