@@ -197,6 +197,12 @@ let refreshInFlight = false;
 let lastSnapshotTime = "--";
 let snapshotStale = false;
 let briefRequestId = 0;
+let eventSubmitting = false;
+
+function renderEventSubmitButton() {
+  eventSubmitBtn.textContent = t(eventSubmitting ? "event_submitting" : "btn_send");
+  eventSubmitBtn.disabled = eventSubmitting;
+}
 
 function renderSnapshotTime() {
   const warning = snapshotStale ? ` · ${t("refresh_failed")}` : "";
@@ -219,7 +225,7 @@ function applyI18n() {
   openDrawerBtn.textContent = t("btn_integrations");
   openExecutionsBtn.textContent = t("btn_executions");
   refreshBtn.textContent = t("btn_refresh");
-  eventSubmitBtn.textContent = t("btn_send");
+  renderEventSubmitButton();
   briefSettingsSaveBtn.textContent = t("brief_save");
   langSwitchEl.setAttribute("aria-label", t("language_switch"));
 
@@ -575,9 +581,8 @@ async function submitEvent(event) {
     return;
   }
 
-  const prevText = eventSubmitBtn.textContent;
-  eventSubmitBtn.textContent = t("event_submitting");
-  eventSubmitBtn.disabled = true;
+  eventSubmitting = true;
+  renderEventSubmitButton();
   eventResultEl.textContent = t("loading");
 
   try {
@@ -598,8 +603,8 @@ async function submitEvent(event) {
   } catch (_) {
     eventResultEl.textContent = t("event_submit_failed");
   } finally {
-    eventSubmitBtn.textContent = prevText;
-    eventSubmitBtn.disabled = false;
+    eventSubmitting = false;
+    renderEventSubmitButton();
     window.setTimeout(() => {
       eventResultEl.textContent = t("waiting_input");
     }, 3000);
