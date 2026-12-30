@@ -570,6 +570,11 @@ textarea.auto-resize {
   min-height: 1.2em;
 }
 
+.brief-status {
+  margin: 0 0 8px;
+  color: var(--danger);
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
