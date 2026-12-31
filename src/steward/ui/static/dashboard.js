@@ -193,6 +193,7 @@ let hasInitializedSnapshot = false;
 let lastPendingPlanIds = new Set();
 let lastConflictIds = new Set();
 let briefSettingsLoaded = false;
+let briefSettingsStatusKey = "brief_waiting";
 let refreshInFlight = false;
 let lastSnapshotTime = "--";
 let snapshotStale = false;
@@ -201,6 +202,11 @@ let briefRequestId = 0;
 function renderSnapshotTime() {
   const warning = snapshotStale ? ` · ${t("refresh_failed")}` : "";
   lastUpdatedEl.textContent = `${t("last_updated")} ${lastSnapshotTime}${warning}`;
+}
+
+function setBriefSettingsStatus(key) {
+  briefSettingsStatusKey = key;
+  briefSettingsStatusEl.textContent = t(key);
 }
 
 function applyI18n() {
@@ -221,6 +227,7 @@ function applyI18n() {
   refreshBtn.textContent = t("btn_refresh");
   eventSubmitBtn.textContent = t("btn_send");
   briefSettingsSaveBtn.textContent = t("brief_save");
+  briefSettingsStatusEl.textContent = t(briefSettingsStatusKey);
   langSwitchEl.setAttribute("aria-label", t("language_switch"));
 
   eventInputEl.placeholder = t("placeholder");
@@ -323,10 +330,10 @@ async function refreshBriefSettings(force = false) {
     const data = await fetchApi("/api/v1/briefs/settings");
     briefFrequencyEl.value = String(data?.frequency_hours || "4");
     briefContentLevelEl.value = data?.content_level || "medium";
-    briefSettingsStatusEl.textContent = t("brief_waiting");
+    setBriefSettingsStatus("brief_waiting");
     briefSettingsLoaded = true;
   } catch (_) {
-    briefSettingsStatusEl.textContent = t("brief_save_failed");
+    setBriefSettingsStatus("brief_save_failed");
   }
 }
 
@@ -334,7 +341,7 @@ async function saveBriefSettings() {
   const frequencyHours = Number(briefFrequencyEl.value || 4);
   const contentLevel = String(briefContentLevelEl.value || "medium");
   briefSettingsSaveBtn.disabled = true;
-  briefSettingsStatusEl.textContent = t("loading");
+  setBriefSettingsStatus("loading");
 
   try {
     const response = await fetch("/api/v1/briefs/settings", {
@@ -352,11 +359,11 @@ async function saveBriefSettings() {
     const data = await response.json();
     briefFrequencyEl.value = String(data?.frequency_hours || frequencyHours);
     briefContentLevelEl.value = String(data?.content_level || contentLevel);
-    briefSettingsStatusEl.textContent = t("brief_saved");
+    setBriefSettingsStatus("brief_saved");
     briefSettingsLoaded = true;
     await refreshAll();
   } catch (_) {
-    briefSettingsStatusEl.textContent = t("brief_save_failed");
+    setBriefSettingsStatus("brief_save_failed");
   } finally {
     briefSettingsSaveBtn.disabled = false;
   }

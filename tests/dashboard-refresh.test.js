@@ -10,7 +10,7 @@ const initial = {
   open_conflicts: [{ conflict_id: "old" }],
 };
 
-async function dashboard(snapshot) {
+async function dashboard(snapshot, settings) {
   const elements = new Map();
   function element(id) {
     if (!elements.has(id)) {
@@ -29,10 +29,11 @@ async function dashboard(snapshot) {
   let time = "12:00";
   const context = vm.createContext({
     document: { documentElement: {}, getElementById: element, querySelector: element, addEventListener() {} },
-    localStorage: { getItem: () => "en" },
+    localStorage: { getItem: () => "en", setItem() {} },
     window: { Notification }, Notification, setInterval() {},
     Date: class { toLocaleTimeString() { return time; } },
-    async fetch(url) {
+    async fetch(url, options) {
+      if (settings && url === "/api/v1/briefs/settings") return settings(options?.method || "GET");
       if (url !== "/api/v1/dashboard/snapshot") return { ok: true, json: () => ({}) };
       if (snapshot instanceof Error) throw snapshot;
       return snapshot === null ? { ok: false, status: 503 } : { ok: true, json: () => snapshot };
@@ -82,3 +83,44 @@ test("only successful snapshots establish or clear the baseline", async () => {
   await refresh(initial);
   assert.deepEqual(notifications, ["1 new plans waiting", "1 new conflicts detected"]);
 });
+
+for (const ok of [true, false]) {
+  test(`brief settings status follows the language before and after a ${ok ? "successful" : "failed"} save`, async () => {
+    const requests = [];
+    let finishSave;
+    const save = new Promise((resolve) => { finishSave = resolve; });
+    const { element } = await dashboard(initial, (method) => {
+      requests.push(method);
+      return method === "PUT" ? save : { ok: true, json: () => ({}) };
+    });
+    const status = element("brief-settings-status");
+    const frequency = element("brief-frequency-hours");
+    const level = element("brief-content-level");
+    const button = element("brief-settings-save-btn");
+    async function switchTo(value, expected) {
+      element("lang-switch").change({ target: { value } });
+      await new Promise(setImmediate);
+      assert.equal(status.textContent, expected);
+    }
+
+    frequency.value = "8";
+    level.value = "rich";
+    await switchTo("zh", "等待设置");
+    await switchTo("en", "Waiting for settings");
+    assert.equal(frequency.value, "8");
+    assert.equal(level.value, "rich");
+    const pending = button.click();
+    await switchTo("zh", "加载中...");
+    await switchTo("en", "Loading...");
+    await switchTo("zh", "加载中...");
+    assert.equal(button.disabled, true);
+    finishSave({ ok, json: () => ({}) });
+    await pending;
+    assert.equal(button.disabled, false);
+    const result = ok ? "简报设置已更新" : "简报设置更新失败";
+    assert.equal(status.textContent, result);
+    await switchTo("en", ok ? "Brief settings updated" : "Failed to update brief settings");
+    await switchTo("zh", result);
+    assert.deepEqual(requests, ["GET", "PUT"]);
+  });
+}
