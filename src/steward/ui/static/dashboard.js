@@ -247,9 +247,9 @@ eventInputEl.addEventListener("input", function onInput() {
 });
 
 eventInputEl.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
-    if (eventInputEl.value.trim()) {
+    if (!isSubmittingEvent && eventInputEl.value.trim()) {
       eventFormEl.requestSubmit();
     }
   }
@@ -568,13 +568,19 @@ function renderRuntimeLogs(items) {
     .join("");
 }
 
+let isSubmittingEvent = false;
+
 async function submitEvent(event) {
   event.preventDefault();
+  if (isSubmittingEvent) {
+    return;
+  }
   const text = eventInputEl.value.trim();
   if (!text) {
     return;
   }
 
+  isSubmittingEvent = true;
   const prevText = eventSubmitBtn.textContent;
   eventSubmitBtn.textContent = t("event_submitting");
   eventSubmitBtn.disabled = true;
@@ -598,6 +604,7 @@ async function submitEvent(event) {
   } catch (_) {
     eventResultEl.textContent = t("event_submit_failed");
   } finally {
+    isSubmittingEvent = false;
     eventSubmitBtn.textContent = prevText;
     eventSubmitBtn.disabled = false;
     window.setTimeout(() => {
