@@ -197,6 +197,7 @@ let refreshInFlight = false;
 let lastSnapshotTime = "--";
 let snapshotStale = false;
 let briefRequestId = 0;
+let lastRuntimeLogs = null;
 
 function renderSnapshotTime() {
   const warning = snapshotStale ? ` · ${t("refresh_failed")}` : "";
@@ -232,6 +233,10 @@ function applyI18n() {
   document.querySelector('#brief-content-level option[value="rich"]').textContent = t("level_rich");
 
   renderSnapshotTime();
+  // Translate the last successful logs without waiting for a snapshot refresh.
+  if (lastRuntimeLogs !== null) {
+    renderRuntimeLogs(lastRuntimeLogs);
+  }
   if (!eventResultEl.textContent.trim()) {
     eventResultEl.textContent = t("waiting_input");
   }
@@ -543,6 +548,7 @@ function maybeNotifySnapshot(snapshot) {
 
 function renderRuntimeLogs(items) {
   const list = Array.isArray(items) ? items : [];
+  lastRuntimeLogs = list;
   if (!list.length) {
     runtimeLogsEl.innerHTML = `<p class="muted text-sm">${escapeHtml(t("no_logs"))}</p>`;
     return;
