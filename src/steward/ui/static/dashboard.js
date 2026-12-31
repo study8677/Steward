@@ -194,6 +194,7 @@ let lastPendingPlanIds = new Set();
 let lastConflictIds = new Set();
 let briefSettingsLoaded = false;
 let refreshInFlight = false;
+let refreshAfterSubmission = false;
 let lastSnapshotTime = "--";
 let snapshotStale = false;
 let briefRequestId = 0;
@@ -594,7 +595,7 @@ async function submitEvent(event) {
     eventResultEl.textContent = t("event_submit_success", { id: data.plan_id });
     eventFormEl.reset();
     eventInputEl.style.height = "auto";
-    await refreshAll();
+    await refreshAll(true);
   } catch (_) {
     eventResultEl.textContent = t("event_submit_failed");
   } finally {
@@ -643,8 +644,11 @@ async function refreshLatestBrief() {
   }
 }
 
-async function refreshAll() {
+async function refreshAll(afterSubmission = false) {
   if (refreshInFlight) {
+    if (afterSubmission) {
+      refreshAfterSubmission = true;
+    }
     return;
   }
 
@@ -671,6 +675,10 @@ async function refreshAll() {
   } finally {
     refreshInFlight = false;
     refreshBtn.disabled = false;
+    if (refreshAfterSubmission) {
+      refreshAfterSubmission = false;
+      await refreshAll();
+    }
   }
 }
 
