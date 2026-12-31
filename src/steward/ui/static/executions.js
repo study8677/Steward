@@ -54,7 +54,7 @@ const i18n = {
     refresh: "Refresh",
     back_dashboard: "Back to Dashboard",
     metric_total: "Recent Dispatches",
-    metric_running: "Running",
+    metric_running: "In progress",
     metric_succeeded: "Succeeded",
     metric_failed: "Failed",
     list_title: "Execution Records",
