@@ -97,7 +97,17 @@ const i18n = {
   },
 };
 
-let currentLang = localStorage.getItem("steward_lang") || "zh";
+const LANG_STORAGE_KEY = "steward_lang";
+
+function readStoredLang() {
+  try {
+    return localStorage.getItem(LANG_STORAGE_KEY) === "en" ? "en" : "zh";
+  } catch {
+    return "zh";
+  }
+}
+
+let currentLang = readStoredLang();
 
 function t(key, vars = {}) {
   const table = i18n[currentLang] || i18n.zh;
@@ -407,7 +417,11 @@ async function refreshAll() {
 langSwitchEl.value = currentLang;
 langSwitchEl.addEventListener("change", (event) => {
   currentLang = event.target.value;
-  localStorage.setItem("steward_lang", currentLang);
+  try {
+    localStorage.setItem(LANG_STORAGE_KEY, currentLang);
+  } catch {
+    // The selection still applies to this page when storage is unavailable.
+  }
   applyI18n();
   refreshAll();
 });
