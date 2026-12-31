@@ -197,6 +197,7 @@ let refreshInFlight = false;
 let lastSnapshotTime = "--";
 let snapshotStale = false;
 let briefRequestId = 0;
+let lastConnectorHealth = null;
 
 function renderSnapshotTime() {
   const warning = snapshotStale ? ` · ${t("refresh_failed")}` : "";
@@ -232,6 +233,9 @@ function applyI18n() {
   document.querySelector('#brief-content-level option[value="rich"]').textContent = t("level_rich");
 
   renderSnapshotTime();
+  if (lastConnectorHealth !== null) {
+    renderConnectorHealth(lastConnectorHealth);
+  }
   if (!eventResultEl.textContent.trim()) {
     eventResultEl.textContent = t("waiting_input");
   }
@@ -656,7 +660,8 @@ async function refreshAll() {
     snapshotStale = snapshot === null;
     if (!snapshotStale) {
       renderKpis(snapshot.overview || {});
-      renderConnectorHealth(snapshot.connector_health || []);
+      lastConnectorHealth = Array.isArray(snapshot.connector_health) ? snapshot.connector_health : [];
+      renderConnectorHealth(lastConnectorHealth);
       renderPending(snapshot.pending_confirmations || []);
       renderConflicts(snapshot.open_conflicts || []);
       renderRuntimeLogs(snapshot.recent_logs || []);
