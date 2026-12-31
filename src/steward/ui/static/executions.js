@@ -97,7 +97,29 @@ const i18n = {
   },
 };
 
-let currentLang = localStorage.getItem("steward_lang") || "zh";
+const SUPPORTED_LANGS = ["zh", "en"];
+
+function normalizeLang(value) {
+  return SUPPORTED_LANGS.includes(value) ? value : "zh";
+}
+
+function readStoredLang() {
+  try {
+    return normalizeLang(localStorage.getItem("steward_lang"));
+  } catch {
+    return "zh";
+  }
+}
+
+function storeLang(value) {
+  try {
+    localStorage.setItem("steward_lang", value);
+  } catch {
+    // Preference storage is optional; keep the in-memory language for this session.
+  }
+}
+
+let currentLang = readStoredLang();
 
 function t(key, vars = {}) {
   const table = i18n[currentLang] || i18n.zh;
@@ -406,8 +428,8 @@ async function refreshAll() {
 
 langSwitchEl.value = currentLang;
 langSwitchEl.addEventListener("change", (event) => {
-  currentLang = event.target.value;
-  localStorage.setItem("steward_lang", currentLang);
+  currentLang = normalizeLang(event.target.value);
+  storeLang(currentLang);
   applyI18n();
   refreshAll();
 });
