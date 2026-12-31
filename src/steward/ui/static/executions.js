@@ -282,7 +282,7 @@ function renderAttempt(item) {
   const errorLine = errorText
     ? `<div class="attempt-error">${escapeHtml(t("step_error", { error: errorText }))}</div>`
     : "";
-  const durationLine = item?.duration_ms
+  const durationLine = item?.duration_ms != null
     ? `<div class="attempt-duration">${escapeHtml(t("step_duration", { ms: item.duration_ms }))}</div>`
     : "";
   const rawDetail = String(item?.detail || "").trim();
