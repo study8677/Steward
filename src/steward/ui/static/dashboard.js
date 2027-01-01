@@ -197,6 +197,7 @@ let refreshInFlight = false;
 let lastSnapshotTime = "--";
 let snapshotStale = false;
 let briefRequestId = 0;
+let eventSubmissionId = 0;
 
 function renderSnapshotTime() {
   const warning = snapshotStale ? ` · ${t("refresh_failed")}` : "";
@@ -574,6 +575,7 @@ async function submitEvent(event) {
   if (!text) {
     return;
   }
+  const submissionId = ++eventSubmissionId;
 
   const prevText = eventSubmitBtn.textContent;
   eventSubmitBtn.textContent = t("event_submitting");
@@ -601,6 +603,9 @@ async function submitEvent(event) {
     eventSubmitBtn.textContent = prevText;
     eventSubmitBtn.disabled = false;
     window.setTimeout(() => {
+      if (submissionId !== eventSubmissionId) {
+        return;
+      }
       eventResultEl.textContent = t("waiting_input");
     }, 3000);
   }
