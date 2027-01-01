@@ -140,3 +140,50 @@ test("an older submission timer cannot clear a newer status", async () => {
   advance(1);
   assert.match(result.textContent, /waiting/i);
 });
+
+for (const [outcome, response, expected] of [
+  ["success", { ok: true, json: () => ({ plan_id: "two" }) }, /two/],
+  ["failure", { ok: false, status: 500 }, /error|failed/i],
+]) {
+  test(`an older timer preserves a newer ${outcome} until its own deadline`, async () => {
+    const { element, submit, resolveIngest, advance } = await dashboard(initial);
+    const input = element("event-input");
+    const result = element("event-result");
+
+    input.value = "first";
+    const first = submit();
+    await new Promise(setImmediate);
+    resolveIngest();
+    await first;
+
+    advance(1000);
+    input.value = "second";
+    const second = submit();
+    await new Promise(setImmediate);
+    resolveIngest(response);
+    await second;
+    assert.match(result.textContent, expected);
+
+    advance(2000); // The first submission's reset fires.
+    assert.match(result.textContent, expected);
+    advance(999);
+    assert.match(result.textContent, expected);
+    advance(1);
+    assert.match(result.textContent, /waiting/i);
+  });
+}
+
+test("a single submission resets after three seconds", async () => {
+  const { element, submit, resolveIngest, advance } = await dashboard(initial);
+  const result = element("event-result");
+  element("event-input").value = "only";
+  const request = submit();
+  await new Promise(setImmediate);
+  resolveIngest({ ok: true, json: () => ({ plan_id: "single" }) });
+  await request;
+
+  advance(2999);
+  assert.match(result.textContent, /single/);
+  advance(1);
+  assert.match(result.textContent, /waiting/i);
+});
