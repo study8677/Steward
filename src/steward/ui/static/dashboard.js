@@ -23,6 +23,7 @@ const i18n = {
     brief_save_failed: "简报设置更新失败",
     brief_waiting: "等待设置",
     brief_load_failed: "简报加载失败",
+    brief_refresh_failed_stale: "简报刷新失败，当前显示上次成功内容",
     level_simple: "简单",
     level_medium: "中等",
     level_rich: "丰富",
@@ -83,6 +84,7 @@ const i18n = {
     brief_save_failed: "Failed to update brief settings",
     brief_waiting: "Waiting for settings",
     brief_load_failed: "Failed to load brief",
+    brief_refresh_failed_stale: "Brief refresh failed; showing last successful brief",
     level_simple: "Simple",
     level_medium: "Medium",
     level_rich: "Rich",
@@ -172,6 +174,7 @@ const pendingListEl = document.getElementById("pending-list");
 const pendingBadgeEl = document.getElementById("pending-badge");
 const conflictListEl = document.getElementById("conflict-list");
 const conflictBadgeEl = document.getElementById("conflict-badge");
+const briefStatusEl = document.getElementById("brief-status");
 const briefMarkdownEl = document.getElementById("brief-markdown");
 const briefViewBtn = document.getElementById("brief-view-btn");
 const briefFrequencyEl = document.getElementById("brief-frequency-hours");
@@ -197,6 +200,20 @@ let refreshInFlight = false;
 let lastSnapshotTime = "--";
 let snapshotStale = false;
 let briefRequestId = 0;
+let hasLoadedBrief = false;
+let lastBriefText = "";
+let briefStale = false;
+
+function renderBriefStatus() {
+  if (!briefStale || !hasLoadedBrief) {
+    briefStatusEl.textContent = "";
+    briefStatusEl.hidden = true;
+    return;
+  }
+  const key = lastBriefText ? "brief_refresh_failed_stale" : "brief_load_failed";
+  briefStatusEl.textContent = t(key);
+  briefStatusEl.hidden = false;
+}
 
 function renderSnapshotTime() {
   const warning = snapshotStale ? ` · ${t("refresh_failed")}` : "";
@@ -232,6 +249,10 @@ function applyI18n() {
   document.querySelector('#brief-content-level option[value="rich"]').textContent = t("level_rich");
 
   renderSnapshotTime();
+  renderBriefStatus();
+  if (hasLoadedBrief && !lastBriefText) {
+    briefMarkdownEl.textContent = t("no_brief");
+  }
   if (!eventResultEl.textContent.trim()) {
     eventResultEl.textContent = t("waiting_input");
   }
@@ -627,19 +648,33 @@ function renderBriefMarkdown(briefText) {
 
 async function refreshLatestBrief() {
   const currentBriefRequest = ++briefRequestId;
-  briefMarkdownEl.innerHTML = `<span class="loading-hint">⏳ ${escapeHtml(t("brief_loading"))}</span>`;
+  if (!hasLoadedBrief) {
+    briefMarkdownEl.innerHTML = `<span class="loading-hint">⏳ ${escapeHtml(t("brief_loading"))}</span>`;
+    renderBriefStatus();
+  }
   try {
     const brief = await fetchApi("/api/v1/briefs/latest");
     if (currentBriefRequest !== briefRequestId) {
       return;
     }
     const briefText = brief?.markdown || "";
+    hasLoadedBrief = true;
+    lastBriefText = briefText;
+    briefStale = false;
     renderBriefMarkdown(briefText);
+    renderBriefStatus();
   } catch (_) {
     if (currentBriefRequest !== briefRequestId) {
       return;
     }
+    if (hasLoadedBrief) {
+      briefStale = true;
+      renderBriefStatus();
+      return;
+    }
+    briefStale = false;
     briefMarkdownEl.textContent = t("brief_load_failed");
+    renderBriefStatus();
   }
 }
 
