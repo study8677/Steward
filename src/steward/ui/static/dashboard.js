@@ -195,6 +195,7 @@ let lastConflictIds = new Set();
 let briefSettingsLoaded = false;
 let refreshInFlight = false;
 let lastSnapshotTime = "--";
+let lastConflicts = null;
 let snapshotStale = false;
 let briefRequestId = 0;
 
@@ -210,6 +211,9 @@ function applyI18n() {
   document.querySelector(".hero-content p").textContent = t("subtitle");
   document.getElementById("pending-title").textContent = t("pending_plans");
   document.getElementById("conflict-title").textContent = t("conflicts");
+  if (lastConflicts !== null) {
+    renderConflicts(lastConflicts);
+  }
   document.getElementById("connectors-title").textContent = t("connectors");
   document.getElementById("tell-title").textContent = t("tell_steward");
   document.getElementById("brief-title").textContent = t("latest_brief");
@@ -658,7 +662,8 @@ async function refreshAll() {
       renderKpis(snapshot.overview || {});
       renderConnectorHealth(snapshot.connector_health || []);
       renderPending(snapshot.pending_confirmations || []);
-      renderConflicts(snapshot.open_conflicts || []);
+      lastConflicts = snapshot.open_conflicts || [];
+      renderConflicts(lastConflicts);
       renderRuntimeLogs(snapshot.recent_logs || []);
       maybeNotifySnapshot(snapshot);
       lastSnapshotTime = fmtNow();
