@@ -417,6 +417,19 @@ async function handlePlanAction(planId, action) {
   }
 }
 
+const pendingActions = new Map();
+
+function updatePlanButtons(changedPlanId) {
+  pendingListEl.querySelectorAll("button[data-action]").forEach((button) => {
+    const planId = button.closest(".list-item")?.dataset.planId;
+    if (changedPlanId && planId !== changedPlanId) return;
+    const active = pendingActions.get(planId);
+    const action = button.dataset.action;
+    button.disabled = Boolean(active);
+    button.textContent = t(active === action ? "loading" : `btn_${action}`);
+  });
+}
+
 function renderPending(items) {
   const list = Array.isArray(items) ? items : [];
   pendingBadgeEl.textContent = String(list.length);
@@ -455,22 +468,25 @@ function renderPending(items) {
     })
     .join("");
 
+  updatePlanButtons();
   pendingListEl.querySelectorAll("button[data-action]").forEach((button) => {
     button.addEventListener("click", async () => {
       const action = button.dataset.action;
       const encodedPlanId = button.closest(".list-item")?.dataset.planId;
-      if (!action || !encodedPlanId) {
+      if (!action || !encodedPlanId || pendingActions.has(encodedPlanId)) {
         return;
       }
 
-      button.disabled = true;
+      pendingActions.set(encodedPlanId, action);
+      updatePlanButtons(encodedPlanId);
       try {
         await handlePlanAction(decodeURIComponent(encodedPlanId), action);
         await refreshAll();
       } catch (error) {
         eventResultEl.textContent = error instanceof Error ? error.message : t("plan_action_failed");
       } finally {
-        button.disabled = false;
+        pendingActions.delete(encodedPlanId);
+        updatePlanButtons(encodedPlanId);
       }
     });
   });
