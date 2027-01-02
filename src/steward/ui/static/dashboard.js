@@ -209,6 +209,10 @@ function applyI18n() {
   document.querySelector(".hero-content h1").textContent = t("title");
   document.querySelector(".hero-content p").textContent = t("subtitle");
   document.getElementById("pending-title").textContent = t("pending_plans");
+  pendingListEl.querySelectorAll("[data-pending-label]").forEach((label) => {
+    const id = label.dataset.pendingLabel;
+    label.textContent = id ? t("plan_label", { id: decodeURIComponent(id) }) : t("no_pending");
+  });
   document.getElementById("conflict-title").textContent = t("conflicts");
   document.getElementById("connectors-title").textContent = t("connectors");
   document.getElementById("tell-title").textContent = t("tell_steward");
@@ -422,7 +426,7 @@ function renderPending(items) {
   pendingBadgeEl.textContent = String(list.length);
 
   if (!list.length) {
-    pendingListEl.innerHTML = `<p class="muted text-sm">${escapeHtml(t("no_pending"))}</p>`;
+    pendingListEl.innerHTML = `<p class="muted text-sm" data-pending-label="">${escapeHtml(t("no_pending"))}</p>`;
     return;
   }
 
@@ -441,7 +445,7 @@ function renderPending(items) {
       return `
         <div class="list-item${primaryClass}" data-plan-id="${planId}">
           <div class="item-head">
-            <div class="item-title">${escapeHtml(t("plan_label", { id: planIdText }))} ${shortcut}</div>
+            <div class="item-title"><span data-pending-label="${planId}">${escapeHtml(t("plan_label", { id: planIdText }))}</span> ${shortcut}</div>
             <div class="badge ${riskBadge}">${escapeHtml(riskLevel)}</div>
           </div>
           <div class="item-meta">${intent} &middot; ${state} &middot; ${executionStatus}</div>
