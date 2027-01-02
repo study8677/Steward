@@ -29,7 +29,7 @@ async function dashboard(snapshot) {
   let time = "12:00";
   const context = vm.createContext({
     document: { documentElement: {}, getElementById: element, querySelector: element, addEventListener() {} },
-    localStorage: { getItem: () => "en" },
+    localStorage: { getItem: () => "en", setItem() {} },
     window: { Notification }, Notification, setInterval() {},
     Date: class { toLocaleTimeString() { return time; } },
     async fetch(url) {
@@ -69,6 +69,55 @@ test("failed refresh keeps the snapshot, timestamp and notification baseline", a
   await refresh(new Error("offline"));
   await refresh({ ...initial, pending_confirmations: [...initial.pending_confirmations, { plan_id: "two" }] });
   assert.deepEqual(notifications, ["1 new plans waiting"]);
+});
+
+test("pending labels change in place during a refresh and after failure", async () => {
+  const { element, refresh } = await dashboard(null);
+  const list = element("pending-list");
+  const switchTo = value => element("lang-switch").change({ target: { value } });
+  switchTo("zh");
+  await new Promise(setImmediate);
+  assert.equal(list.innerHTML, undefined);
+
+  await refresh({ pending_confirmations: [
+    { plan_id: "A / 1", human_summary: "Keep this summary" },
+    { plan_id: "B" },
+  ] });
+  const html = list.innerHTML;
+  assert.match(html, /计划 A \/ 1/);
+  assert.match(html, /Keep this summary/);
+  const labels = [...html.matchAll(/data-pending-label="([^"]*)"/g)]
+    .map(([, pendingLabel]) => ({ dataset: { pendingLabel } }));
+  const query = list.querySelectorAll;
+  list.querySelectorAll = selector => selector === "[data-pending-label]" ? labels : query(selector);
+  let fail;
+  const pending = refresh(new Promise((_, reject) => { fail = reject; }));
+  await new Promise(setImmediate);
+  switchTo("en");
+  assert.deepEqual(labels.map(label => label.textContent), ["Plan A / 1", "Plan B"]);
+  fail(new Error("offline"));
+  await pending;
+  switchTo("zh");
+  await new Promise(setImmediate);
+  assert.deepEqual(labels.map(label => label.textContent), ["计划 A / 1", "计划 B"]);
+  assert.equal(element("pending-badge").textContent, "2");
+  assert.equal(list.innerHTML, html);
+});
+
+test("a loaded empty pending list switches language offline", async () => {
+  const { element, refresh } = await dashboard({ pending_confirmations: [] });
+  const list = element("pending-list");
+  assert.match(list.innerHTML, /No pending plans/);
+  await refresh(null);
+  const empty = { dataset: { pendingLabel: "" } };
+  list.querySelectorAll = selector => selector === "[data-pending-label]" ? [empty] : [];
+  element("lang-switch").change({ target: { value: "zh" } });
+  await new Promise(setImmediate);
+  assert.equal(empty.textContent, "暂无待确认计划");
+  assert.match(list.innerHTML, /data-pending-label=""/);
+  element("lang-switch").change({ target: { value: "en" } });
+  assert.equal(empty.textContent, "No pending plans.");
+  assert.equal(element("pending-badge").textContent, "0");
 });
 
 test("only successful snapshots establish or clear the baseline", async () => {
